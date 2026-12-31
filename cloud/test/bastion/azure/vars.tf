@@ -32,10 +32,6 @@ variable "smtp_relay_api_key" {
   default = ""
 }
 
-variable "notification_email" {
-  default = ""
-}
-
 #
 # Bastion Image
 #

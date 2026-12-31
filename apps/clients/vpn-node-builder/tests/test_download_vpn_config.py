@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from vpn_node_builder.commands import download_vpn_config as dl
+from vpn_node_builder.core.errors import VpnNodeBuilderError
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch):
+    """HTTP server that answers with ``statuses`` in order; the last one repeats."""
+    monkeypatch.setattr(dl, "RETRY_SECONDS", 0.01)
+    state = SimpleNamespace(statuses=[200], count=0, url="")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            status = state.statuses[min(state.count, len(state.statuses) - 1)]
+            state.count += 1
+            if status == 0:  # close the connection with no answer
+                return
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(b"config")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    state.url = f"http://127.0.0.1:{httpd.server_port}/file"
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield state
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _get(url: str, dest: Path, wait: float = 5) -> None:
+    dl._download(
+        url,
+        dest,
+        user="user1",
+        password="pw",
+        skip_ssl=False,
+        deadline=time.monotonic() + wait,
+    )
+
+
+def test_waits_for_a_node_that_starts(server, tmp_path: Path) -> None:
+    server.statuses = [0, 503, 404, 403, 200]
+    _get(server.url, tmp_path / "f")
+    assert (tmp_path / "f").read_bytes() == b"config"
+    assert server.count == 5
+
+
+def test_incorrect_password_stops_immediately(server, tmp_path: Path) -> None:
+    server.statuses = [401]
+    dest = tmp_path / "f"
+    dest.write_text("old")
+    with pytest.raises(VpnNodeBuilderError, match="did not accept the password of user 'user1'"):
+        _get(server.url, dest)
+    assert server.count == 1
+    assert dest.read_text() == "old"
+
+
+def test_stops_at_the_deadline(server, tmp_path: Path) -> None:
+    server.statuses = [404]
+    with pytest.raises(VpnNodeBuilderError, match="HTTP 404"):
+        _get(server.url, tmp_path / "f", wait=0.1)
+    assert server.count > 1
+    assert not (tmp_path / "f").exists()
+
+
+@pytest.mark.parametrize(("vpn_type", "tunnel"), [("openvpn", True), ("ipsec", False)])
+def test_client_tunnel_is_only_for_openvpn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vpn_type: str, tunnel: bool
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "output.json").write_text(
+        json.dumps(
+            {
+                "cb_vpn_type": {"value": vpn_type},
+                "cb_vpc_name": {"value": "n"},
+                "cb_vpn_masking_available": {"value": "yes"},
+                "cb_managed_instances": {"value": [{"public_ip": "192.0.2.1"}]},
+            }
+        )
+    )
+    workspace = SimpleNamespace(working_dir=tmp_path)
+    monkeypatch.setattr(
+        dl, "prepare_command_context", lambda *a, **k: SimpleNamespace(environ={})
+    )
+    monkeypatch.setattr(
+        dl,
+        "resolve_deployment",
+        lambda *a, **k: (SimpleNamespace(workspace=workspace), run_dir),
+    )
+    monkeypatch.setattr(dl, "deployment_folder", lambda *a, **k: "proj")
+    monkeypatch.setattr(dl.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(dl.subprocess, "run", lambda *a, **k: None)
+    names: list[str] = []
+
+    def fake(url: str, dest: Path, **k: object) -> None:
+        names.append(url.rsplit("/", 1)[1])
+        dest.write_text("x")
+
+    monkeypatch.setattr(dl, "_download", fake)
+    dl.download_vpn_config(
+        node_type="sandbox", cloud="aws", region="us-east-1", user="user1", password="pw"
+    )
+    assert ("client_tunnel" in names) is tunnel

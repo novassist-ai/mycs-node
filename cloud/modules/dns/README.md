@@ -1,66 +1,60 @@
 # DNS modules
 
-Provider-specific Terraform modules for delegating a **public** DNS zone and publishing bastion records.
+These modules make a public DNS zone and the DNS records of a node.
 
-| Module | Provider |
-|--------|----------|
-| `modules/dns/aws` | AWS Route53 |
+| Module | DNS service |
+|--------|-------------|
+| `modules/dns/aws` | AWS Route 53 |
 | `modules/dns/google` | Google Cloud DNS |
 | `modules/dns/azure` | Azure DNS |
 
-Use when compute runs on a platform without a native DNS API (for example OpenStack/OVH) but public DNS should be managed in an existing cloud DNS service. All record targets are supplied as inputs; there is no private/split-horizon DNS.
+Use a module when the cloud of the node has no DNS service, for example
+OpenStack. The modules do not make private DNS zones. PowerDNS on the node
+supplies the internal `.local` zones.
 
-## Usage
-
-Call the module matching your DNS provider directly, or let the OpenStack bootstrap module select it via `dns_provider`:
+## Example
 
 ```hcl
 module "dns" {
   source = "../../modules/dns/aws"
 
-  vpc_name     = "inceptor-uk1"
-  vpc_dns_zone = "test-uk1.ovh.appbricks.io"
+  vpc_name     = "node-uk1"
+  vpc_dns_zone = "uk1.example.com"
 
   bastion_public_ip    = "203.0.113.10"
   bastion_admin_itf_ip = "172.20.65.253"
 
-  bastion_host_name        = "inceptor"
+  bastion_host_name        = "vpn"
   bastion_allow_public_ssh = true
   smtp_relay_host          = ""
 }
 ```
 
-Configure only the provider you use in the root module. Unused provider modules are not loaded.
+## Inputs
 
-## Common inputs
-
-| Name | Description |
-|------|-------------|
-| `vpc_name` | Tag/name metadata for the delegated zone. |
-| `vpc_dns_zone` | FQDN of the child zone (no trailing dot). |
-| `bastion_public_ip` | Public A record target (floating IP). |
-| `bastion_admin_itf_ip` | Admin interface IP for mail/admin records. |
-| `bastion_host_name` | Optional admin host label in the public zone. |
-| `bastion_allow_public_ssh` | When true, admin A record is skipped. |
-| `smtp_relay_host` | When set, creates mail/MX/TXT records. |
-| `parent_dns_zone_name` | Parent zone for NS delegation (defaults from `vpc_dns_zone`). |
-
-## Provider-specific inputs
-
-| Module | Extra inputs |
-|--------|--------------|
-| `azure` | `azure_resource_group` (required) |
-| `google` | `google_parent_managed_zone_name` (optional; defaults from `parent_dns_zone_name`) |
+| Input | Function |
+|-------|----------|
+| `vpc_name` | The name of the network, for tags |
+| `vpc_dns_zone` | The full name of the new zone, without a dot at the end |
+| `bastion_public_ip` | The public IP address of the node |
+| `bastion_admin_itf_ip` | The internal IP address of the node, for the mail and administrator records |
+| `bastion_host_name` | The host name of the administrator record. This input is optional. |
+| `bastion_allow_public_ssh` | If this is `true`, the module does not make the administrator record. |
+| `smtp_relay_host` | If you set this, the module makes the mail records. |
+| `parent_dns_zone_name` | The parent zone. The default comes from `vpc_dns_zone`. |
+| `azure_resource_group` | Azure only. The resource group. This input is necessary. |
+| `google_parent_managed_zone_name` | Google only. The resource name of the parent zone. Set this if the resource name is different from the domain. |
 
 ## Outputs
 
-All modules expose: `vpc_dns_public_zone_id`, `vpc_dns_public_zone_name`, `vpc_dns_private_zone_id` (empty), `vpc_dns_private_zone_name` (empty), `bastion_fqdn`.
+| Output | Contents |
+|--------|----------|
+| `vpc_dns_public_zone_id`, `vpc_dns_public_zone_name` | The new zone |
+| `vpc_dns_private_zone_id`, `vpc_dns_private_zone_name` | Always empty |
+| `bastion_fqdn` | The full name of the node |
 
-## OpenStack integration
+## OpenStack
 
-`modules/bootstrap/openstack/dns.tf` calls `modules/dns/aws` when `attach_dns_zone` is true and `dns_provider = "aws"`. For Google or Azure DNS on OpenStack, call `modules/dns/google` or `modules/dns/azure` from your root module.
-
-## Notes
-
-- Internal `.local` zones remain on PowerDNS inside the bastion.
-- Google Cloud DNS parent lookup uses the managed zone **resource name**; override with `google_parent_managed_zone_name` when it differs from the domain (e.g. `gcp-appbricks-cloud`).
+`modules/bootstrap/openstack` uses `modules/dns/aws` when `attach_dns_zone` is
+`true` and `dns_provider` is `aws`. For Google or Azure DNS, call the module from
+your root module.

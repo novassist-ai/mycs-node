@@ -279,6 +279,30 @@ variable "tunnel_vpn_port_end" {
   default = ""
 }
 
+#
+# Optional upstream VPN gateway (site-to-site IPsec).
+# Peer-specific settings are managed via manage_vpn_gateway_peer at runtime.
+#
+variable "vpn_gateway_enabled" {
+  default = false
+}
+
+variable "vpn_gateway_protocol" {
+  default = "ipsec"
+}
+
+variable "vpn_gateway_nat" {
+  type        = bool
+  default     = false
+  description = "Default SNAT behaviour for VPN gateway peers on this bastion (overridable per peer YAML)."
+}
+
+variable "vpn_gateway_peer_export_path" {
+  type        = string
+  default     = ""
+  description = "When set, write this bastion's VPN gateway peer export YAML to this path."
+}
+
 variable "vpn_gateway_peer_config_paths" {
   type        = list(string)
   default     = []

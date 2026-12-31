@@ -160,6 +160,13 @@ def doctor() -> None:
         _item("cookbook root", paths.cookbook_root)
     _item("recipes root", paths.recipes_root)
     _item("recipes readable", "yes" if paths.recipes_root.is_dir() else "NO")
+    modules_root = paths.cookbook_root.parent / "modules"
+    _item("modules readable", "yes" if modules_root.is_dir() else "NO")
+    if not modules_root.is_dir():
+        hints.append(
+            f"No Terraform modules at {modules_root}. The recipes use relative "
+            "module paths. Keep 'modules' in the same directory as 'cookbook'."
+        )
     _item("utils bin", paths.utils_bin or "(not detected)")
     _item("workspace root", workspace.workspace_root)
     _item("template dir", workspace.template_dir)

@@ -1,5 +1,5 @@
 module "config" {
-  source = "github.com/novassist-ai/mycs-node.git//cloud/modules/bastion-config?ref=dev"
+  source = "../../../../modules/bastion-config"
 
   mycs_node_private_key = var.mycs_node_private_key
   mycs_node_id_key      = var.mycs_node_id_key
@@ -87,15 +87,6 @@ module "config" {
   smtp_relay_host    = ""
   smtp_relay_port    = ""
   smtp_relay_api_key = ""
-
-  concourse_server_port    = ""
-  concourse_admin_password = ""
-  bootstrap_pipeline_file  = ""
-
-  pipeline_automation_path = ""
-  notification_email       = ""
-
-  bootstrap_pipeline_vars = ""
 
   compress_cloudinit = false
 }

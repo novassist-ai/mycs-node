@@ -1,13 +1,8 @@
 #
 # Inceptor bastion common config module
-# 
-# When debugging replace source github path 
 #
-# - "github.com/novassist-ai/mycs-node.git//cloud/modules/bastion-config?ref=dev"
-#
-# with relative path filesystem path.
-#
-# - "../../../modules/bastion-config"
+# This is a relative path. Thus, all modules and recipes come from the
+# same release. Do not replace it with a remote source.
 #
 
 module "config" {

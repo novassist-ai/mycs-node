@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import platform
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -32,6 +34,19 @@ from vpn_node_builder.ui import print_cli_error
 
 console = Console()
 
+# Maximum time to wait for the node, for all files of one command.
+DOWNLOAD_WAIT_SECONDS = 600
+RETRY_SECONDS = 5
+
+
+def _wait_reason(exc: Exception) -> str:
+    """Give a short reason for a download that did not succeed."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    if isinstance(exc, urllib.error.URLError):
+        return str(exc.reason)
+    return str(exc) or type(exc).__name__
+
 
 def _download(
     url: str,
@@ -40,27 +55,47 @@ def _download(
     user: str,
     password: str,
     skip_ssl: bool,
+    deadline: float,
 ) -> None:
-    dest.unlink(missing_ok=True)
+    """Download ``url`` to ``dest``. Try again until ``deadline``.
+
+    A new node needs some minutes before it can supply the files. During that
+    time, connection errors and most HTTP errors are normal. HTTP 401 is not:
+    it tells that the user name or the password is incorrect.
+    """
     token = b64encode(f"{user}:{password}".encode()).decode()
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    # nosec - intentional for self-signed bastion certs when not certified
+    context = ssl._create_unverified_context() if skip_ssl else None
+    last_reason = None
     while True:
         try:
-            request = urllib.request.Request(
-                url,
-                headers={"Authorization": f"Basic {token}"},
-            )
-            # nosec - intentional for self-signed bastion certs when not certified
-            context = None
-            if skip_ssl:
-                import ssl
-
-                context = ssl._create_unverified_context()
             with urllib.request.urlopen(request, context=context, timeout=30) as resp:
-                dest.write_bytes(resp.read())
-            return
-        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError):
-            console.print("Waiting for VPN node to become available...")
-            time.sleep(5)
+                content = resp.read()
+            break
+        except (OSError, http.client.HTTPException) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 401:
+                raise VpnNodeBuilderError(
+                    f"The node did not accept the password of user '{user}'. "
+                    "Make sure that the user name and the password are correct."
+                ) from exc
+            reason = _wait_reason(exc)
+            if time.monotonic() + RETRY_SECONDS > deadline:
+                raise VpnNodeBuilderError(
+                    f"The download of {url} did not complete in "
+                    f"{DOWNLOAD_WAIT_SECONDS // 60} minutes. Last error: {reason}. "
+                    f"Make sure that the node is running and that user '{user}' "
+                    "exists. Then run the command again."
+                ) from exc
+            if reason != last_reason:
+                console.print(
+                    f"Waiting for VPN node to become available ({reason})...",
+                    markup=False,
+                )
+                last_reason = reason
+            time.sleep(RETRY_SECONDS)
+    # Write only a complete download. Keep the old file if the download fails.
+    dest.write_bytes(content)
 
 
 def download_vpn_config(
@@ -155,7 +190,10 @@ def download_vpn_config(
             f'"https://{host}/static/~{user}/"...[/green]'
         )
 
-        if masking.lower() in {"yes", "true"}:
+        deadline = time.monotonic() + DOWNLOAD_WAIT_SECONDS
+
+        # Only an OpenVPN node makes the client_tunnel script.
+        if vpn_type == "openvpn" and masking.lower() in {"yes", "true"}:
             tunnel = run_dir / "client_tunnel"
             _download(
                 f"https://{host}/static/~{user}/client_tunnel",
@@ -163,6 +201,7 @@ def download_vpn_config(
                 user=user,
                 password=password,
                 skip_ssl=skip_ssl,
+                deadline=deadline,
             )
             tunnel.chmod(0o755)
 
@@ -188,6 +227,7 @@ def download_vpn_config(
                 user=user,
                 password=password,
                 skip_ssl=skip_ssl,
+                deadline=deadline,
             )
             subprocess.run(["open", str(dest)], check=False)
         elif os_type == "Linux":
@@ -199,6 +239,7 @@ def download_vpn_config(
                     user=user,
                     password=password,
                     skip_ssl=skip_ssl,
+                    deadline=deadline,
                 )
                 for tblk in configs_dir.glob("*.tblk"):
                     if tblk.is_dir():
@@ -217,6 +258,7 @@ def download_vpn_config(
                     user=user,
                     password=password,
                     skip_ssl=skip_ssl,
+                    deadline=deadline,
                 )
             elif vpn_type == "ipsec":
                 mobile = configs_dir / f"{deployment_name}.mobileconfig"
@@ -226,6 +268,7 @@ def download_vpn_config(
                     user=user,
                     password=password,
                     skip_ssl=skip_ssl,
+                    deadline=deadline,
                 )
                 p12 = configs_dir / f"{user}.p12"
                 _download(
@@ -234,6 +277,7 @@ def download_vpn_config(
                     user=user,
                     password=password,
                     skip_ssl=skip_ssl,
+                    deadline=deadline,
                 )
             else:
                 raise VpnNodeBuilderError(f"Unknown VPN type '{vpn_type}'.")

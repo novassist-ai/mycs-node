@@ -1,200 +1,113 @@
-# Runtime Bootstrap Design
+# Node configuration at the first start
 
-This document describes how a bastion instance is configured on **first boot** after Terraform in [`cloud-inceptor`](https://github.com/novassist-ai/mycs-node.git/cloud) launches it with cloud-init user-data.
+This document tells how a node configures itself at its first start, and what
+occurs at each subsequent start.
 
----
+- [First start](#first-start)
+- [Configuration file](#configuration-file)
+- [Sequence of the scripts](#sequence-of-the-scripts)
+- [Run a script again](#run-a-script-again)
+- [Subsequent starts](#subsequent-starts)
+- [Problems](#problems)
 
-## Table of Contents
+## First start
 
-1. [Overview](#overview)
-2. [Configuration Delivery](#configuration-delivery)
-3. [init_instance Orchestration](#init_instance-orchestration)
-4. [Configure Scripts Reference](#configure-scripts-reference)
-5. [Idempotency and Markers](#idempotency-and-markers)
-6. [Boot Hook — rc.local](#boot-hook--rclocal)
-7. [Network Configuration Dump](#network-configuration-dump)
-8. [Troubleshooting First Boot](#troubleshooting-first-boot)
+1. Terraform makes a VM from the node image. It gives the VM cloud-init data.
+2. cloud-init writes the configuration file, the certificates and the keys.
+3. cloud-init starts `init_instance`.
+4. `init_instance` runs one script for each service.
 
----
+cloud-init and the scripts run only at the first start. Thus, a later change to
+the configuration does not change a node that exists.
 
-## Overview
+The scripts are in `/usr/local/lib/cloud-inceptor/`.
 
-The image built by Packer contains packages and scripts but **no environment-specific settings**. At launch, `cloud-inceptor` delivers:
+## Configuration file
 
-- Admin SSH key and user
-- TLS certificates
-- MyCloudSpace node private key
-- Gzip/base64-encoded `bastion-config.yml`
+Terraform makes the file in
+[`cloud/modules/bastion-config/bastion.tf`](../../cloud/modules/bastion-config/bastion.tf).
+On the node, the file is `/etc/mycs/config.yml`. Only the user `mycs` can read it.
 
-`init_instance` converts this into live services on the bastion.
+| Section | Contents |
+|---------|----------|
+| `mycs` | Times and limits of the MyCS service |
+| `server` | Address, name, network interfaces and administrator |
+| `data` | The data volume. It is mounted at `/data`. |
+| `services` | Ports of the MyCS service |
+| `webserver` | Ports of Apache |
+| `powerdns` | Internal DNS zones and records |
+| `smtp` | Mail relay |
+| `vpn` | VPN type, client addresses, users and certificate data |
+| `vpn_gateway` | Connections to other sites |
 
-```mermaid
-flowchart TB
-  TF[cloud-inceptor Terraform] --> CI[cloud-init user-data]
-  CI --> BC[/usr/local/etc/bastion-config.yml]
-  CI --> INIT[init_instance]
-  BC --> INIT
-  INIT --> MV[mount_volume]
-  MV --> NET[configure_network]
-  NET --> USR[configure_users]
-  USR --> WEB[configure_apache]
-  WEB --> DOC[configure_docker]
-  DOC --> DNS[configure_powerdns]
-  DNS --> SMTP[configure_smtp]
-  SMTP --> OVPN[configure_openvpn]
-  OVPN --> SS[configure_strongswan]
-  SS --> WG[configure_wireguard]
-  WG --> GW[configure_vpn_gateway]
-  GW --> SQ[configure_squidproxy]
-  SQ --> NODE[configure_mycsnode]
-```
+The function `parse_yaml` in `common` reads the file. It makes a bash variable for
+each value. For example, `vpn.type` becomes `config_vpn_type`.
 
----
+## Sequence of the scripts
 
-## Configuration Delivery
+| Sequence | Script | Function | More data |
+|----------|--------|----------|-----------|
+| 1 | `mount_volume` | Mounts the data volume | |
+| 2 | `configure_network` | Interfaces, routes and firewall | [Network](network-design.md) |
+| 3 | `configure_users` | The administrator user | |
+| 4 | `configure_apache` | Web server | |
+| 5 | `configure_docker` | Docker | [Network](network-design.md#docker) |
+| 6 | `configure_powerdns` | DNS and Pi-hole | [DNS](dns-design.md) |
+| 7 | `configure_smtp` | Mail relay | |
+| 8 | `configure_openvpn` | OpenVPN | [Client VPN](vpn-design.md) |
+| 9 | `configure_strongswan` | IPsec | [Client VPN](vpn-design.md) |
+| 10 | `configure_wireguard` | WireGuard | [Client VPN](vpn-design.md) |
+| 11 | `configure_vpn_gateway` | Connections to other sites | [VPN gateway](vpn-gateway-design.md) |
+| 12 | `configure_squidproxy` | Web proxy | |
+| 13 | `configure_mycsnode` | MyCS service | |
 
-| Path | Purpose |
-|------|---------|
-| `/usr/local/etc/bastion-config.yml` | Delivered by cloud-init; moved to `/etc/mycs/config.yml` |
-| `/etc/mycs/config.yml` | Canonical runtime config (owned by `mycs`, mode `0600`) |
-| `/etc/ssl/certs/bastion_ca.pem` | Bastion TLS CA; copied to `/etc/mycs/local-ca-root.pem` |
+A script does nothing if the configuration file does not contain its data. If
+`configure_network` fails, `init_instance` stops. If a different script fails,
+`init_instance` continues with the subsequent scripts.
 
-If `/etc/mycs/config.yml` is absent, individual `configure_*` scripts may read EC2-compatible user-data from `169.254.169.254` via helpers in `common`.
+When all scripts are successful, `init_instance` makes the file
+`/usr/local/etc/.init_instance_complete`.
 
-YAML is parsed by `parse_yaml` in `scripts/config/common` into bash variables prefixed with `config_`.
+At the end, `init_instance` always writes the status of the network to
+`/var/log/network-configuration.dump`.
 
----
+## Run a script again
 
-## init_instance Orchestration
-
-Script: `scripts/config/init_instance`
-
-1. Waits up to 300s for cloud-init boot-finished marker.
-2. Moves `bastion-config.yml` → `/etc/mycs/config.yml`.
-3. Creates log files under `/var/log/configure_*.log` (mode `0600`).
-4. Runs each `configure_*` script sequentially via `run_config_script`:
-   - stdout/stderr tee'd to `/var/log/{script}.log`
-   - Failures set `init_failed=true` but later scripts still run
-5. On exit (success or failure), writes `/var/log/network-configuration.dump` via `network_configuration_dump`.
-6. Creates `/usr/local/etc/.init_instance_complete` on success.
-
-**Execution order** (fixed):
-
-```
-mount_volume
-configure_network
-configure_users
-configure_apache
-configure_docker
-configure_powerdns
-configure_smtp
-configure_openvpn
-configure_strongswan
-configure_wireguard
-configure_vpn_gateway
-configure_squidproxy
-configure_mycsnode
-```
-
-`configure_network` must run before VPN and DNS scripts because later scripts depend on interface IPs, nftables base tables, and forwarding being enabled.
-
----
-
-## Configure Scripts Reference
-
-| Script | Marker file | Design doc |
-|--------|-------------|------------|
-| `mount_volume` | — | *(this document)* |
-| `configure_network` | `.network_installed` | [network-design.md](network-design.md) |
-| `configure_users` | `.users_installed` | — |
-| `configure_apache` | `.apache_installed` | — |
-| `configure_docker` | `.docker_installed` | — |
-| `configure_powerdns` | `.powerdns_installed` | [dns-design.md](dns-design.md) |
-| `configure_smtp` | `.smtp_installed` | — |
-| `configure_openvpn` | `.openvpn_installed` | [vpn-design.md](vpn-design.md) |
-| `configure_strongswan` | `.strongswan_installed` | [vpn-design.md](vpn-design.md) |
-| `configure_wireguard` | `.wireguard_installed` | [vpn-design.md](vpn-design.md) |
-| `configure_vpn_gateway` | `.vpn_gateway_installed` | [vpn-gateway-design.md](vpn-gateway-design.md) |
-| `configure_squidproxy` | `.squidproxy_installed` | — |
-| `configure_mycsnode` | `.mycsnode_installed` | — |
-
-### mount_volume
-
-Attaches and mounts the data volume defined in `config.yml` (`data.attached_device_name`, `data.mount_directory`, default `/data`). StrongSwan peer YAML, nftables persistence, and Docker data rely on this volume.
-
-### configure_users
-
-Creates the admin user, SSH keys, and passwords from `server.admin_*` config keys.
-
-### configure_apache
-
-HTTPS admin API, static content from `/var/www/html`, external authentication via pwauth.
-
-### configure_vpn_gateway
-
-Site-to-site IPsec gateway bootstrap. Consumes peer YAML from `/usr/local/etc/vpn-gw-peers/` on first run (each file via `vpn_gateway_peer_add`), then removes that directory. Persistent peers live under `/data/strongswan/peers/`. See [vpn-gateway-design.md](vpn-gateway-design.md).
-
-### configure_docker
-
-Enables Docker, loads saved Pi-hole and OpenSSL images, installs `DOCKER-USER` forward bypass via `apply_docker_user_forward` and systemd drop-ins, and registers `cloud-inceptor-docker-pihole.service` for boot. Re-running `configure_docker` on an already-configured host refreshes boot units only. See [network-design.md](network-design.md#docker-docker-user-forward-bypass).
-
-### configure_smtp
-
-Postfix relay using SendGrid or configured SMTP relay from `smtp.*` config.
-
-### configure_squidproxy
-
-Optional HTTP proxy when `squidproxy` section is present in config.
-
-### configure_mycsnode
-
-Enables `mycs-node`, `mycs-daemon`, and `tailscaled` systemd services.
-
----
-
-## Idempotency and Markers
-
-Each `configure_*` script checks `/usr/local/etc/.{service}_installed` and exits immediately if present. To re-run a script after config changes:
+Each script makes a marker file, for example
+`/usr/local/etc/.strongswan_installed`. A script with a marker file does not run
+again. To run a script again, delete its marker file:
 
 ```bash
 sudo rm -f /usr/local/etc/.strongswan_installed
 sudo /usr/local/lib/cloud-inceptor/configure_strongswan
 ```
 
----
+## Subsequent starts
 
-## Boot Hook — rc.local
+At each start, `/etc/rc.local` does these steps:
 
-**cloud-init user-data runs once** on first boot; marker files prevent `configure_*` scripts from re-running on reboot.
+1. It loads the saved firewall rules and the kernel configuration.
+2. It sets the permissions of `/var/run/mycs`.
+3. It configures Apache again.
 
-`scripts/config/rc.local` runs on **every boot**:
+Then these services start:
 
-1. `network_apply_boot_network` — `nft -f /data/network/etc/nftables.conf`, `sysctl -p /etc/sysctl.conf`, refresh `DOCKER-USER` if `dockerd` is already running
-2. Ensure `/var/run/mycs` permissions
-3. Re-run `configure_apache` if Apache is installed
+| Service | Function |
+|---------|----------|
+| `cloud-inceptor-docker-pihole` | Starts Docker and Pi-hole after the firewall rules are ready |
+| `cloud-inceptor-docker-forward` | Permits forwarded traffic in the Docker firewall rules |
+| `cloud-inceptor-vpn-gateway-peers` | Loads the firewall rules and the routes for other sites |
+| `cloud-inceptor-vpn-gateway-dnsdist` | Connects to the DNS servers of other sites |
 
-`cloud-inceptor-docker-pihole.service` starts `dockerd` and Pi-Hole **after** `rc-local.service` so nftables masquerade/forward rules exist before Docker's `FORWARD` DROP policy is applied. `boot_docker_pihole` applies `DOCKER-USER` bypass rules last (Pi-Hole compose can recreate Docker iptables chains).
+## Problems
 
-VPN gateway peer nftables and NAT bypass are handled by `cloud-inceptor-vpn-gateway-peers.service` (installed by `configure_vpn_gateway`). Cross-site DNSDist peer backends are refreshed on boot by `cloud-inceptor-vpn-gateway-dnsdist.service` (after strongSwan and dnsdist; also re-initiates peers). Docker `DOCKER-USER` bypass is also refreshed by `cloud-inceptor-docker-forward.service` and `docker.service` `ExecStartPost`.
+### Find out if the configuration is complete
 
----
+```bash
+test -f /usr/local/etc/.init_instance_complete && echo OK || echo INCOMPLETE
+```
 
-## Network Configuration Dump
-
-On `init_instance` exit, `network_dump` writes a diagnostic snapshot to `/var/log/network-configuration.dump` including:
-
-- Parsed config summary
-- `ip addr`, routes, rules
-- nftables rulesets
-- strongSwan / swanctl status (when installed)
-
-Use this file for post-mortem analysis when first boot fails.
-
----
-
-## Troubleshooting First Boot
-
-### Check init progress
+### Read the logs
 
 ```bash
 sudo tail -f /var/log/init_instance.log
@@ -202,32 +115,16 @@ sudo ls -la /var/log/configure_*.log
 sudo cat /var/log/configure_network.log
 ```
 
-### Verify init completed
-
-```bash
-test -f /usr/local/etc/.init_instance_complete && echo OK || echo INCOMPLETE
-```
-
-### Re-run a single configure script
+### Configure the network again
 
 ```bash
 sudo rm -f /usr/local/etc/.network_installed
 sudo /usr/local/lib/cloud-inceptor/configure_network 2>&1 | tee /var/log/configure_network.log
 ```
 
-### Full network diagnostic dump
+### Write the network status to a file
 
 ```bash
 sudo /usr/local/lib/cloud-inceptor/network_dump /tmp/dump.txt success
 less /tmp/dump.txt
 ```
-
----
-
-## Related Documentation
-
-- [build-design.md](build-design.md) — Image build process
-- [network-design.md](network-design.md) — Network subsystem
-- [dns-design.md](dns-design.md) — DNS subsystem
-- [vpn-design.md](vpn-design.md) — Road-warrior VPN
-- [vpn-gateway-design.md](vpn-gateway-design.md) — Site-to-site VPN gateway

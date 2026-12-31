@@ -1,52 +1,78 @@
-# MyCloudSpace Node
+# MyCloudSpace node
 
-MyCS Bastion Node and Cloud Network Automation.
+This repository contains the MyCS VPN node: the machine image, the Terraform code
+that deploys it, and the CLI that you use to manage it.
 
-## CI status
+## Deploy a VPN node
 
-| Workflow | Status |
-|----------|--------|
-| Bastion images (dev) | [![Build Bastion Images (dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-dev.yml/badge.svg?branch=dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-dev.yml?query=branch%3Adev) |
-| Bastion images (prod) | [![Build Bastion Images (prod)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-prod.yml/badge.svg?branch=main)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-prod.yml?query=branch%3Amain) |
-| vpn-node-builder (dev) | [![Build vpn-node-builder (dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-dev.yml/badge.svg?branch=dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-dev.yml?query=branch%3Adev) |
-| vpn-node-builder (prod) | [![Build vpn-node-builder (prod)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-prod.yml/badge.svg?branch=main)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-prod.yml?query=branch%3Amain) |
-
-## Tools
-
-Client tools built and published from this repository.
-
-### vpn-node-builder (`vpnb`)
-
-CLI to deploy and manage MyCS VPN nodes across cloud regions. End users run a
-thin host launcher that executes the Docker image
-`ghcr.io/novassist-ai/vpn-node-builder` (`vpnb` → `:latest`, `vpnb-dev` → `:dev`).
-
-**Install (macOS / Linux):**
+[Docker](https://docs.docker.com/get-docker/) is necessary. Install the CLI:
 
 ```bash
 brew tap novassist-ai/tap
 brew install vpn-node-builder
-
 vpnb --help
-vpnb-dev --help
 ```
 
-Requires [Docker](https://docs.docker.com/get-docker/).
+Then follow the [usual procedure](apps/clients/vpn-node-builder/docs/usage.md#usual-procedure).
 
-| Doc | Description |
-|-----|-------------|
-| [Installation](apps/clients/vpn-node-builder/docs/installation.md) | Homebrew, Windows, Docker install |
-| [Usage](apps/clients/vpn-node-builder/docs/usage.md) | Workflow and command reference |
+AWS is the only cloud that is tested at this time.
 
-More docs: [vpn-node-builder README](apps/clients/vpn-node-builder/README.md).
+## How the parts operate together
 
-## Repository layout
+```mermaid
+flowchart LR
+  IMG[image/<br/>Packer] -->|makes| AMI[Node image]
+  CLI[vpnb CLI] -->|runs| TF[cloud/<br/>Terraform]
+  TF -->|starts a VM from| AMI
+  TF -->|sends the configuration| NODE[VPN node]
+  AMI --> NODE
+```
 
-| Path | Description |
-|------|-------------|
-| [`apps/`](apps/) | Client applications and CLIs (e.g. vpn-node-builder) |
-| [`image/`](image/) | Packer build tooling, bootstrap scripts, and image design docs |
-| [`service/`](service/) | mycs-node control plane binary and runtime |
-| [`cloud/`](cloud/) | Terraform modules, cookbook, and deployment tests |
+1. Packer makes a node image. The image contains all programs, but no
+   configuration.
+2. The `vpnb` CLI runs a Terraform recipe.
+3. Terraform starts a VM from the node image and gives it a configuration file.
+4. At the first start, the node reads the file and configures its services.
 
-Image build documentation: [image/README.md](image/README.md).
+## Contents
+
+| Path | Contents | Documentation |
+|------|----------|---------------|
+| [`apps/clients/vpn-node-builder`](apps/clients/vpn-node-builder/) | The `vpnb` CLI | [README](apps/clients/vpn-node-builder/README.md) |
+| [`image`](image/) | The node image and its configuration scripts | [README](image/README.md) |
+| [`cloud`](cloud/) | Terraform recipes, modules and test deployments | [README](cloud/README.md) |
+| [`cicd/scripts`](cicd/scripts/) | Scripts for versions, releases and cleanup | [README](cicd/scripts/README.md) |
+| [`libs/shared/app/golang`](libs/shared/app/golang/) | Utility programs for local recipes | [README](libs/shared/app/golang/README.md) |
+
+The source code of the `mycs-node` service is not in this repository. The image
+build downloads the service from the GitHub releases.
+
+## Branches and releases
+
+| Branch | Function |
+|--------|----------|
+| `dev` | Development. A push makes `-devN` releases. |
+| `main` | Production. A merge from `dev` makes `X.Y.Z` releases. |
+
+| Workflow | Status |
+|----------|--------|
+| Node image, development | [![Build Bastion Images (dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-dev.yml/badge.svg?branch=dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-dev.yml?query=branch%3Adev) |
+| Node image, production | [![Build Bastion Images (prod)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-prod.yml/badge.svg?branch=main)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-image-prod.yml?query=branch%3Amain) |
+| CLI, development | [![Build vpn-node-builder (dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-dev.yml/badge.svg?branch=dev)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-dev.yml?query=branch%3Adev) |
+| CLI, production | [![Build vpn-node-builder (prod)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-prod.yml/badge.svg?branch=main)](https://github.com/novassist-ai/mycs-node/actions/workflows/build-vpn-node-builder-prod.yml?query=branch%3Amain) |
+
+## Write documentation
+
+Write all documentation in
+[ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/):
+
+- Use short sentences: a maximum of 20 words in a procedure, and 25 words in a
+  description.
+- Use the active voice. In a procedure, start with the verb.
+- Give one instruction in each sentence.
+- Use one word for one meaning. Do not use a different word for the same thing.
+- Do not use contractions, slang or abbreviations that you did not explain.
+
+## License
+
+[GNU General Public License v3.0](LICENSE)

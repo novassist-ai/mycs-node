@@ -1,102 +1,90 @@
-# Bastion VPN Gateway Design (Site-to-Site IPsec)
+# VPN gateway
 
-Site-to-site IPsec between bastions using StrongSwan swanctl, per-peer YAML, nftables forwarding, and optional **peer NAT** for asymmetric reachability.
+This document tells how to connect the internal networks of two sites with IPsec.
+Each site has a node. For VPN connections of clients, see
+[Client VPN](vpn-design.md).
 
-Road-warrior VPN: [vpn-design.md](vpn-design.md). Network context: [network-design.md](network-design.md). Additional flow variants: [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md).
+- [Connect two sites](#connect-two-sites)
+- [Peer file](#peer-file)
+- [Commands](#commands)
+- [Symmetric connection](#symmetric-connection)
+- [Connection with NAT](#connection-with-nat)
+- [VPN clients and other sites](#vpn-clients-and-other-sites)
+- [Firewall and NAT rules](#firewall-and-nat-rules)
+- [DNS between sites](#dns-between-sites)
+- [Terraform inputs](#terraform-inputs)
+- [Problems](#problems)
 
----
+In this document, a **peer** is the node at the other site. A **traffic selector**
+is the list of addresses that IPsec accepts:
 
-## Table of Contents
+- `local_ts` contains the addresses at this site.
+- `remote_ts` contains the addresses at the other site.
 
-1. [Overview](#overview)
-2. [Architecture](#architecture)
-3. [Peer YAML Schema](#peer-yaml-schema)
-4. [Symmetric peering (default)](#symmetric-peering-default)
-5. [Asymmetric NAT peering (OVH ↔ AWS)](#asymmetric-nat-peering-ovh--aws)
-6. [Traffic selectors](#traffic-selectors)
-7. [nftables, SNAT, and NAT bypass](#nftables-snat-and-nat-bypass)
-8. [Runtime management](#runtime-management)
-9. [Terraform peer export](#terraform-peer-export)
-10. [Troubleshooting](#troubleshooting)
+## Connect two sites
 
----
+1. Make sure that the two sites use different network addresses.
+2. Set `vpn_gateway_enabled` to `true` in Terraform for the two sites.
+3. Make a [peer file](#peer-file) for each site.
+4. On site A, run `sudo manage_vpn_gateway_peer add <file>`.
+5. On site B, run `sudo manage_vpn_gateway_peer add <file>`.
+6. On the two sites, run `sudo manage_vpn_gateway_peer apply`.
+7. Make sure that there is a connection:
 
-## Overview
+   ```bash
+   sudo swanctl --list-sas
+   ```
 
-Peers live under `/data/strongswan/peers/` and are managed with `manage_vpn_gateway_peer` (no image rebuild).
+8. In the cloud network, add a route to the other site. The next router is the
+   node.
 
-At first boot, `configure_vpn_gateway` installs any peer YAML files found in `/usr/local/etc/vpn-gw-peers/` (image or cloud-init drop-in), then removes that directory. Each file is processed with the same logic as `manage_vpn_gateway_peer add`. Terraform can populate that directory via the `vpn_gateway_peer_config_paths` input on the `bastion-config` module (passed through bootstrap modules).
+The two nodes start the connection. Thus, the log can show the same connection two
+times. This is not a problem.
 
-**Default:** symmetric peering — both bastions use full admin (± road-warrior) traffic selectors and may initiate the tunnel.
+## Peer file
 
-**Optional NAT:** when `vpn_gateway.nat: yes` in config.yml (Terraform `vpn_gateway_nat`), this bastion **SNATs** outbound peer traffic to `nat_source`. Per-peer `nat:` in YAML overrides the global default. The remote site should set **`remote_nat: yes`** so its `remote_ts` is only the gateway `/32`.
+On the node, the peer files are in `/data/strongswan/peers/`. You can add a peer at
+any time. A new image or a new deployment is not necessary.
 
----
+These fields are necessary:
 
-## Architecture
+| Field | Function |
+|-------|----------|
+| `name` | The name of the peer |
+| `host` | The address of the peer |
+| `remote_cidr` | The internal network at the other site |
+| `auth` | `cert` uses certificates |
 
-```mermaid
-flowchart TB
-  subgraph sym [Symmetric — both nat: no]
-    A1[Site A bastion]
-    B1[Site B bastion]
-    A1 <-->|full admin ± RW selectors| B1
-  end
+These fields are optional:
 
-  subgraph asym [Asymmetric — OVH nat: yes]
-    OVH[OVH bastion<br/>nat: yes SNAT]
-    AWS[AWS bastion<br/>remote_nat: yes]
-    OVH -->|src = nat_source| AWS
-    AWS -.->|remote_ts /32 only| OVH
-  end
-```
+| Field | Default | Function |
+|-------|---------|----------|
+| `remote_id` | | The identity of the peer, usually its full name |
+| `remote_ca`, `remote_ca_pem` | | The file name and the contents of the peer CA certificate |
+| `local_cidr` | `vpn_gateway.local_cidr` | The internal network at this site |
+| `nat` | `vpn_gateway.nat` | `yes` replaces the source address of traffic to the peer |
+| `nat_source` | The internal address of this node | The new source address |
+| `remote_nat` | `no` | `yes` tells that the peer uses `nat: yes` |
+| `remote_nat_source` | | The `nat_source` address of the peer. It is necessary for `remote_nat: yes`. |
+| `remote_peer_vpn_subnet` | | The network of the VPN clients at the other site |
+| `remote_dns_server` | | The DNS servers at the other site. The first server is the primary server. |
+| `remote_local_zone` | | The DNS zones at the other site |
 
-Both sides use `start_action = start` and call `swanctl --initiate` on apply (duplicate CHILD_SA log lines are harmless).
+The encryption fields are also optional. The two sites must use the same values.
 
----
+| Field | Default | Function |
+|-------|---------|----------|
+| `ike_encryption`, `ike_integrity`, `ike_dh_group` | `aes256`, `sha256`, `14` | Encryption of phase 1 |
+| `ike_lifetime` | `86400` | Seconds before new phase 1 keys |
+| `ipsec_encryption`, `ipsec_integrity`, `ipsec_dh_group` | `aes256`, `sha256`, `14` | Encryption of phase 2 |
+| `ipsec_lifetime` | `43200` | Seconds before new phase 2 keys |
+| `nat_t` | `yes` | Puts IPsec packets in UDP packets |
+| `ike_proposals`, `esp_proposals` | | A strongSwan proposal that replaces the fields above |
 
-## Peer YAML Schema
+The node always uses IKEv2. It also uses perfect forward secrecy (PFS). To disable
+PFS, set `esp_proposals: aes256-sha256`.
 
-Required: `name`, `host`, `remote_cidr`, `auth`. `local_cidr` defaults from `vpn_gateway.local_cidr` in `/etc/mycs/config.yml`.
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `nat` | `vpn_gateway.nat` in config.yml | **On this bastion:** SNAT outbound traffic to this peer to `nat_source` |
-| `nat_source` | `server.admin_itf_ip` | Inner source IP seen by remote (admin gateway IP) |
-| `remote_nat` | `no` | **Remote peer** uses NAT peering |
-| `remote_nat_source` | — | Required when `remote_nat: yes`; remote gateway IP (`/32` in `remote_ts`) |
-| `remote_peer_vpn_subnet` | — | Remote road-warrior pool (symmetric cross-site RW only) |
-| `remote_cidr` | — | Remote admin subnet (routing/docs; may differ from effective `remote_ts`) |
-| *(fixed)* IKE version | **2** | Always IKEv2 (`version = 2` in swanctl). No peer YAML or config.yml field; IKEv1 is not supported. |
-| `ike_encryption` | `aes256` | Phase 1 encryption algorithm |
-| `ike_integrity` | `sha256` | Phase 1 integrity / PRF |
-| `ike_dh_group` | `14` | Phase 1 Diffie-Hellman group (`14` = modp2048) |
-| `ike_lifetime` | `86400` | IKE rekey interval (seconds) |
-| `nat_t` | `yes` | NAT-T / UDP encapsulation (`encap` in swanctl) |
-| `ipsec_encryption` | `aes256` | Phase 2 encryption algorithm |
-| `ipsec_integrity` | `sha256` | Phase 2 integrity algorithm |
-| *(fixed)* PFS | **yes** | Enabled by default: ESP proposal includes `ipsec_dh_group` (default `modp2048`). No `pfs:` YAML field. To disable PFS use `esp_proposals: aes256-sha256` (no DH suffix). |
-| `ipsec_dh_group` | `14` | Phase 2 DH group (`14` = modp2048); included in ESP proposal and enables PFS |
-| `ipsec_lifetime` | `43200` | CHILD SA lifetime (seconds) |
-| `ike_proposals` | — | Optional raw IKE proposal string (overrides `ike_*` fields) |
-| `esp_proposals` | — | Optional raw ESP proposal string (overrides `ipsec_*` fields; omit DH suffix to disable PFS) |
-
-**Fixed defaults (not overridable via peer YAML):** IKE version **2**. **PFS yes** via default `ipsec_dh_group: 14` → ESP proposal `aes256-sha256-modp2048`.
-
-Global `vpn_gateway` in config.yml: `enabled`, `protocol`, `local_id`, `local_cidr`, `nat` (default SNAT for all peers unless overridden in peer YAML), plus global crypto defaults (`ike_encryption`, `ike_integrity`, `ike_dh_group`, `ike_lifetime`, `ipsec_encryption`, `ipsec_integrity`, `ipsec_dh_group`, `ipsec_lifetime`, `nat_t`).
-
-```yaml
-vpn_gateway:
-  enabled: yes
-  protocol: ipsec
-  local_id: test-uk1.ovh.appbricks.io
-  local_cidr: 172.20.64.128/26
-  nat: yes    # Terraform: vpn_gateway_nat; OVH test bastion
-```
-
-Set `vpn_gateway_nat = true` in bootstrap Terraform on bastions that SNAT toward peers (e.g. OVH). Independent of `bastion_as_nat`.
-
-Example peer matching a typical HSCN / enterprise Phase 1+2 policy (all values shown are defaults):
+An example with all encryption fields:
 
 ```yaml
 name: remote-gateway
@@ -121,15 +109,28 @@ ipsec_lifetime: 43200
 # Default ESP proposal: aes256-sha256-modp2048 (PFS on)
 ```
 
----
+## Commands
 
-## Symmetric peering (default)
+```bash
+sudo manage_vpn_gateway_peer add /path/to/peer.yaml
+sudo manage_vpn_gateway_peer list
+sudo manage_vpn_gateway_peer remove <name>
+sudo manage_vpn_gateway_peer apply
+```
 
-Two sites **A** and **B**, both `nat: no`, `remote_nat: no`.
+`apply` makes the strongSwan configuration, the firewall rules and the DNS rules
+again. Then it starts the connections.
 
-### Sample configs
+At its first start, a node also adds the peer files in
+`/usr/local/etc/vpn-gw-peers/`. Terraform puts files there with the input
+`vpn_gateway_peer_config_paths`.
 
-**Site A** — `/data/strongswan/peers/site-b.yaml`:
+## Symmetric connection
+
+This is the default. The computers at each site can connect to the computers at
+the other site.
+
+The peer file on site A:
 
 ```yaml
 name: site-b
@@ -144,7 +145,7 @@ remote_ca_pem: |
   ...
 ```
 
-**Site B** — `/data/strongswan/peers/site-a.yaml`:
+The peer file on site B:
 
 ```yaml
 name: site-a
@@ -159,16 +160,10 @@ remote_ca_pem: |
   ...
 ```
 
-### Traffic selectors (symmetric)
-
-| Bastion | `local_ts` | `remote_ts` |
-|---------|------------|-------------|
-| A | `10.10.0.0/24` + A `vpn.subnet` | `10.20.0.0/24` + B RW pool* |
-| B | `10.20.0.0/24` + B `vpn.subnet` | `10.10.0.0/24` + A RW pool* |
-
-\*Omitted from `remote_ts` when equal to **local** RW pool (shared-pool guard).
-
-### Flow — A admin host → B admin host
+| Node | `local_ts` | `remote_ts` |
+|------|------------|-------------|
+| A | Internal network and VPN clients of A | Internal network and VPN clients of B |
+| B | Internal network and VPN clients of B | Internal network and VPN clients of A |
 
 ```mermaid
 sequenceDiagram
@@ -186,30 +181,28 @@ sequenceDiagram
   J-->>H: reply
 ```
 
-### Flow — B admin host → A admin host
+## Connection with NAT
 
-Same path in reverse; both sides may initiate the SA. Admin ↔ admin is **symmetric**.
+Use NAT when computers at one site must connect to the other site, but not the
+opposite. The node at the first site replaces the source addresses with its own
+address.
 
-### Reachability (symmetric)
+In this example, the OVH site uses NAT. The computers at OVH can connect to AWS.
+The computers at AWS cannot connect to OVH.
 
-| Source | Destination | Works? |
-|--------|-------------|--------|
-| A admin | B admin | Yes |
-| B admin | A admin | Yes |
-| A road-warrior | B admin | Yes* |
-| B road-warrior | A admin | Yes* |
+On OVH, set `vpn_gateway_nat` to `true` in Terraform. The node then has this
+configuration:
 
-\*When `remote_peer_vpn_subnet` is set and negotiated SA includes both RW pools (distinct subnets per site).
+```yaml
+vpn_gateway:
+  enabled: yes
+  protocol: ipsec
+  local_id: test-uk1.ovh.appbricks.io
+  local_cidr: 172.20.64.128/26
+  nat: yes    # Terraform: vpn_gateway_nat; OVH test bastion
+```
 
----
-
-## Asymmetric NAT peering (OVH ↔ AWS)
-
-**OVH** SNATs toward AWS (`nat: yes`). **AWS** treats OVH as a gateway `/32` (`remote_nat: yes`).
-
-### Sample configs
-
-**OVH** — `/data/strongswan/peers/aws-us-east-1.yaml` (global `vpn_gateway.nat: yes` from Terraform; no per-peer `nat:` required):
+The peer file on OVH:
 
 ```yaml
 name: aws-us-east-1
@@ -223,7 +216,7 @@ remote_ca_pem: |
   ...
 ```
 
-**AWS** — `/data/strongswan/peers/ovh-uk1.yaml`:
+The peer file on AWS:
 
 ```yaml
 name: ovh-uk1
@@ -239,16 +232,10 @@ remote_ca_pem: |
   ...
 ```
 
-`remote_cidr` on AWS stays the OVH admin supernet for routes; **IPsec `remote_ts`** is only `172.20.64.189/32`.
-
-### Traffic selectors (asymmetric)
-
-| Bastion | `local_ts` | `remote_ts` | Postrouting |
-|---------|------------|-------------|-------------|
-| OVH | `172.20.64.189/32` | `172.20.9.192/26` (+ RW if set) | SNAT → `nat_source` |
-| AWS | `172.20.9.192/26` (+ RW) | `172.20.64.189/32` | NAT bypass |
-
-### Flow — OVH jumpbox → AWS jumpbox
+| Node | `local_ts` | `remote_ts` |
+|------|------------|-------------|
+| OVH | Only the node address (`/32`) | Internal network of AWS |
+| AWS | Internal network of AWS | Only the OVH node address (`/32`) |
 
 ```mermaid
 sequenceDiagram
@@ -266,114 +253,85 @@ sequenceDiagram
   J-->>H: reply to 172.20.64.189; OVH unmangles SNAT
 ```
 
-### Flow — AWS jumpbox → OVH jumpbox (blocked)
+| From | To | Result |
+|------|----|--------|
+| OVH computers and VPN clients | AWS computers | Connection |
+| AWS computers and VPN clients | OVH computers | No connection |
 
-```mermaid
-flowchart LR
-  J[AWS 172.20.9.249]
-  AWS[AWS bastion]
-  T[Tunnel]
-  OVH[OVH bastion]
-  H[OVH 172.20.64.133]
+Always set `remote_nat` and `remote_nat_source` on the other site. Without them,
+the connection operates, but the AWS configuration permits more addresses than
+necessary.
 
-  J -->|dst 172.20.64.133| AWS
-  AWS -->|remote_ts only /32| X[Policy mismatch / no SA path]
-  X -.-> H
-```
+`vpn_gateway_nat` does not depend on `bastion_as_nat`.
 
-AWS cannot target OVH jumpboxes: `remote_ts` is `172.20.64.189/32` only; OVH `local_ts` is `/32` only.
+## VPN clients and other sites
 
-### Flow — OVH road-warrior → AWS admin
+A node can have VPN clients and peers at the same time. These are two different
+IPsec connections:
 
-```mermaid
-flowchart LR
-  RW[OVH RW 192.168.111.x]
-  OVH[OVH nat: yes]
-  T[Tunnel]
-  AWS[AWS]
-  J[AWS admin]
+| Item | VPN clients | Peer |
+|------|-------------|------|
+| strongSwan connection | `ikev2-eap-tls` | `vpn-gateway-<name>` |
+| Addresses | All (`0.0.0.0/0`) | `local_ts` and `remote_ts` |
+| Firewall table | `mycs_filter` | `mycs_vpn_gateway` |
 
-  RW --> OVH
-  OVH -->|SNAT to nat_source| T
-  T --> AWS
-  AWS --> J
-```
+To let the VPN clients of one site connect to the other site, do these steps:
 
-### Reachability (asymmetric)
+1. Use a different VPN network at each site.
+2. Set `remote_peer_vpn_subnet` in the two peer files.
+3. Apply the peers again.
 
-| Source | Destination | Works? |
-|--------|-------------|--------|
-| OVH admin | AWS admin | Yes |
-| OVH road-warrior | AWS admin | Yes (SNAT) |
-| AWS admin | OVH admin | No |
-| AWS admin | OVH gateway IP | Maybe (ping bastion) |
-| AWS road-warrior | OVH admin | No |
+### Two sites use the same VPN network
 
-Omitting `remote_nat_*` on AWS does not break **OVH → AWS**; it leaves AWS config wider than needed (defence in depth recommends setting it).
+In this case, the node ignores `remote_peer_vpn_subnet`. If it did not, the
+connection to the other site would take the traffic of the local VPN clients. The
+local clients would then have no DNS.
 
----
+## Firewall and NAT rules
 
-## Traffic selectors
+The table `inet mycs_vpn_gateway` accepts the traffic between the two sites. The
+`postrouting` chain of `ip mycs_nat` has one of these rules for each peer:
 
-| Mode | `local_ts` | `remote_ts` |
-|------|------------|-------------|
-| Default | `local_cidr` + local `vpn.subnet` | `remote_cidr` + `remote_peer_vpn_subnet`* |
-| `nat: yes` | `nat_source/32` | `remote_cidr` + `remote_peer_vpn_subnet`* |
-| `remote_nat: yes` | `local_cidr` + local `vpn.subnet` | `remote_nat_source/32` only |
+| `nat` | Rule | Function |
+|-------|------|----------|
+| `no` | `vpn-gateway-nat-bypass` | Keeps the source address |
+| `yes` | `vpn-gateway-nat-snat` | Replaces the source address with `nat_source` |
 
-\*Shared-pool guard omits `remote_peer_vpn_subnet` when it equals local `vpn.subnet`.
-
-Verify negotiated selectors: `swanctl --list-sas`.
-
----
-
-## nftables, SNAT, and NAT bypass
-
-### Forward table `inet mycs_vpn_gateway`
-
-Symmetric **bidirectional** NEW + established/related rules for all peers (admin ± RW CIDRs).
-
-### Postrouting (`ip mycs_nat`)
-
-| Peer `nat` | Rule |
-|------------|------|
-| `no` | **Bypass** — accept without DMZ masquerade (`vpn-gateway-nat-bypass`) |
-| `yes` | **SNAT** to `nat_source` (`vpn-gateway-nat-snat`) before IPsec |
-
-Rules insert at chain head, before DMZ masquerade.
+These rules must come before the usual NAT rule. To examine them:
 
 ```bash
 nft -a list chain ip mycs_nat postrouting | grep vpn-gateway
 ```
 
----
+## DNS between sites
 
-## Runtime management
+If a peer file contains `remote_dns_server` and `remote_local_zone`, the node sends
+the queries for these zones to the other site.
 
-```bash
-sudo manage_vpn_gateway_peer add /path/to/peer.yaml
-sudo manage_vpn_gateway_peer list
-sudo manage_vpn_gateway_peer remove <name>
-sudo manage_vpn_gateway_peer apply
-```
+- DNSDist examines the other DNS server at regular intervals.
+- If you give more than one server, DNSDist uses the second server when the first
+  server does not answer.
+- When the connection starts later, the node starts DNSDist again. The log is
+  `/var/log/vpn-gateway-dnsdist-recheck.log`.
 
-`apply` regenerates swanctl conf, nftables, postrouting SNAT/bypass, **DNSDist peer zone rules**, reloads strongSwan, restarts dnsdist, and **initiates all peers**.
+DNS operates only when the two sites have a peer file and a connection.
 
-### Bilateral peer bootstrap
+## Terraform inputs
 
-Cross-site DNS depends on **both** bastions having the peer configured and IPsec up. Recommended order:
+| Input | Function |
+|-------|----------|
+| `vpn_gateway_enabled` | Enables the VPN gateway |
+| `vpn_gateway_nat` | The default for `nat` |
+| `vpn_gateway_peer_export_path` | Terraform writes a peer file for the other site to this path. |
+| `vpn_gateway_peer_config_paths` | Peer files that Terraform puts on the node |
+| `vpn_gateway_peer_file_contents` | The same, for contents that Terraform makes |
+| `vpn_gateway_peer_cidrs` | AWS and OpenStack only. Networks of other sites that the cloud firewall permits. |
 
-1. `manage_vpn_gateway_peer add <peer.yaml>` on bastion A
-2. `manage_vpn_gateway_peer add <peer.yaml>` on bastion B
-3. If peer-zone lookups still fail on either side, run `manage_vpn_gateway_peer apply` on both
+The recipes for `vpnb` do not use these inputs. Use the bootstrap modules directly,
+as in `cloud/test/bastion/aws`.
 
-Peer DNS downstreams use `healthCheckMode='auto'` with SOA probes for `ns1.<remote_local_zone>.`, `mustResolve=true`, and `reconnectOnUp=true`. `remote_dns_server` accepts a comma- or space-separated list; the first address is primary and later addresses go in a `_backup` pool. Failover uses `PoolAvailableRule` (primary while healthy, else backup). A background recheck (`/var/log/vpn-gateway-dnsdist-recheck.log`) restarts dnsdist when the remote resolver becomes reachable after the other site is configured or after bastion restart.
-
----
-
-## Terraform peer export
-
-`vpn-gateway-peer-export.yml.tpl` sets `remote_nat_source` from the exporter's admin IP and, when internal DNS zones are configured, `remote_dns_server` (`<admin_ip>:53`) and `remote_local_zone` (space-separated zones from Terraform). Uncomment `remote_nat: yes` on the receiving side when the remote peer uses NAT:
+The file from `vpn_gateway_peer_export_path` contains the data of this site. Copy it
+to the other site. If this site uses NAT, remove the `#` before `remote_nat`:
 
 ```yaml
 # nat: yes
@@ -386,22 +344,19 @@ remote_dns_server: <exporter admin IP>:53
 remote_local_zone: test-us-east-1.local
 ```
 
-On import, `manage_vpn_gateway_peer add` writes DNSDist rules into `/etc/dnsdist/dnsdist.conf` (managed block). Each peer downstream uses active SOA health checks (`healthCheckMode='auto'`, `checkName='ns1.<zone>.'`, `reconnectOnUp=true`). Multiple `remote_dns_server` addresses become a primary pool plus a `_backup` pool with `PoolAvailableRule` failover. dnsdist is restarted after strongSwan and peer initiation; `cloud-inceptor-vpn-gateway-dnsdist.service` repeats that on boot when peer YAML exists. Rules must appear **before** local zone and recursion actions.
+## Problems
 
-On the **exporting** site: `vpn_gateway.nat` is set via Terraform; uncomment `nat:` in peer YAML only to override. `nat_source` defaults to the admin interface. On the **importing** site: uncomment `remote_nat: yes` when the remote uses NAT; `remote_nat_source`, `remote_dns_server`, and `remote_local_zone` are provided by the export.
+| Problem | What to examine |
+|---------|-----------------|
+| There is no connection | Run `apply`. Then read `journalctl -u strongswan`. |
+| There is a connection, but no data | The `vpn-gateway` rules must be first in the `postrouting` chain. |
+| Only one site can connect to the other site | This is correct for a connection with NAT. |
+| VPN clients cannot connect to the other site | See [VPN clients and other sites](#vpn-clients-and-other-sites). |
+| DNS queries to the other site time out | Run `apply` on the two sites. Then read `journalctl -u dnsdist`. |
+| DNS shows that a name at the other site does not exist | Examine `remote_local_zone` and `/etc/dnsdist/dnsdist.conf`. |
 
----
-
-## Troubleshooting
-
-| Symptom | Check |
-|---------|--------|
-| SA up, 0 bytes | NAT bypass/SNAT at top of postrouting; `nft list chain ip mycs_nat postrouting` |
-| OVH→AWS works, AWS→OVH LAN blocked | Expected with asymmetric NAT |
-| RW cross-site fails | `swanctl --list-sas`; `remote_peer_vpn_subnet`; shared-pool guard |
-| Local RW DNS timeout | `remote_ts` must not claim local `vpn.subnet` via matching `remote_peer_vpn_subnet` |
-| Peer `.local` timeout via bastion DNS (rules present in `dnsdist.conf`) | Remote peer not up when first side was added; run `apply` on both bastions; check `journalctl -u dnsdist` for peer backend status |
-| Peer `.local` NXDOMAIN via bastion DNS | `manage_vpn_gateway_peer apply`; check managed block in `/etc/dnsdist/dnsdist.conf`; `systemctl status dnsdist` |
+The two sites must agree on the traffic selectors. Thus, always examine the
+connection, not only the configuration files:
 
 ```bash
 grep -E 'local_ts|remote_ts' /data/strongswan/etc/conf.d/peer-*.conf
@@ -409,10 +364,4 @@ swanctl --list-sas
 sudo manage_vpn_gateway_peer apply
 ```
 
----
-
-## Related documentation
-
-- [network-design.md](network-design.md) — nftables, routing
-- [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md) — road-warrior interaction
-- [vpn-design.md](vpn-design.md) — road-warrior server
+For more commands, see [Network problems](network-design.md#problems).

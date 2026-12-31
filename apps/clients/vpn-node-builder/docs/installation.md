@@ -1,168 +1,133 @@
 # Installation
 
-End users run `vpnb` through a **host launcher** that executes the Docker image
-`ghcr.io/novassist-ai/vpn-node-builder`. The Python CLI, Terraform, cloud CLIs,
-cookbook, Go helpers, and default bastion image name are inside the image. Your
-project directory is mounted at `/work`.
+The installation puts a small launcher on your computer. The launcher starts the
+Docker image `ghcr.io/novassist-ai/vpn-node-builder`. The image contains Python,
+Terraform, the cloud CLIs, the recipes and the Terraform modules. Thus, you do
+not have to install these tools.
 
-## Requirements
+## Before you start
 
-- [Docker](https://docs.docker.com/get-docker/) installed and running
-- Network access to pull from GitHub Container Registry (GHCR)
+- Install [Docker](https://docs.docker.com/get-docker/) and start it.
+- Make sure that your computer can connect to `ghcr.io`.
 
 ## Channels
 
-| Command | Image | Bastion baked into image |
-|---------|-------|--------------------------|
-| `vpnb` | `ghcr.io/novassist-ai/vpn-node-builder:latest` | Prod semver AMI (`mycs-node-image_X.Y.Z`) |
-| `vpnb-dev` | `ghcr.io/novassist-ai/vpn-node-builder:dev` | CI tip (`mycs-node-image_X.Y.Z-devN`) |
+| Command | Docker image | Node image |
+|---------|--------------|------------|
+| `vpnb` | `ghcr.io/novassist-ai/vpn-node-builder:latest` | Production: `mycs-node-image_X.Y.Z` |
+| `vpnb-dev` | `ghcr.io/novassist-ai/vpn-node-builder:dev` | Development: `mycs-node-image_X.Y.Z-devN` |
 
-Override either binary:
+To use a specified release, set `VPNB_IMAGE`:
 
 ```bash
-export VPNB_IMAGE=ghcr.io/novassist-ai/vpn-node-builder:0.0.3
+export VPNB_IMAGE=ghcr.io/novassist-ai/vpn-node-builder:0.9.0
 vpnb doctor
 ```
 
-## macOS / Linux (Homebrew)
+## Install on macOS or Linux
 
-Tap: [`novassist-ai/homebrew-tap`](https://github.com/novassist-ai/homebrew-tap)
+1. Install the launcher:
 
-```bash
-brew tap novassist-ai/tap
-brew install vpn-node-builder
+   ```bash
+   brew tap novassist-ai/tap
+   brew install vpn-node-builder
+   ```
 
-vpnb --help              # auto-pulls :latest if missing locally
-vpnb-dev --help          # auto-pulls :dev if missing locally
-vpnb update              # force re-download :latest
-vpnb-dev update          # force re-download :dev
-```
+2. Make sure that the launcher operates correctly:
 
-Optional tip install of the launcher from the `dev` branch:
+   ```bash
+   vpnb --help
+   ```
 
-```bash
-brew install --HEAD vpn-node-builder
-```
+The formula installs `vpnb` and `vpnb-dev`. The first command downloads the
+Docker image. This can take some minutes.
 
-Host launcher helpers (not Typer commands):
+To install the launcher from the `dev` branch, use
+`brew install --HEAD vpn-node-builder`.
 
-| Command | Behavior |
-|---------|----------|
-| _(none)_ | Auto-pulls the channel image if it is not present locally |
-| `pull` | `docker pull` for the channel image |
-| `update` | Deletes the local image, then pulls a fresh copy |
-| `--version` / `-V` | Homebrew launcher version + Docker image version |
+## Install on Windows
 
-The formula installs the launcher as **`vpnb`** and a symlink **`vpnb-dev`**. It does
-**not** install Python, Terraform, or cloud CLIs on the host — those run inside
-the container. The stable formula tracks the `vpnb_X.Y.Z` git tag (launcher
-script); Docker images are still pulled as `:latest` / `:dev` (or a pin via
-`VPNB_IMAGE`).
+1. Start Docker Desktop.
+2. Get the scripts from
+   [`apps/clients/vpn-node-builder/scripts`](../scripts): `vpnb.cmd`, `vpnb.ps1`,
+   `vpnb-dev.cmd` and `vpnb-dev.ps1`.
+3. Put the scripts in a directory that is in your `PATH`.
+4. Run `vpnb --help`.
 
-`vpnb --version` and `vpnb-dev --version` print both the Homebrew formula
-version and the channel’s Docker image build version:
+There is no Windows release package at this time.
 
-```text
-$ vpnb --version
-launcher 0.6.0
-image    0.6.0 (ghcr.io/novassist-ai/vpn-node-builder:latest)
-
-$ vpnb-dev --version
-launcher 0.6.0
-image    0.5.0-dev0 (ghcr.io/novassist-ai/vpn-node-builder:dev)
-```
-
-After each successful **prod** vpn-node-builder build, CI bumps
-[`novassist-ai/homebrew-tap`](https://github.com/novassist-ai/homebrew-tap)
-(`Formula/vpn-node-builder.rb`) via `cicd/scripts/bump-homebrew-vpn-node-builder.sh`.
-That requires the `HOMEBREW_TAP_TOKEN` secret on `mycs-node` (PAT with
-`contents:write` on the tap). Dev builds do **not** bump the formula — refresh
-the dev image with `vpnb-dev update`.
-
-## Windows (release zip)
-
-From a release artifact (Phase 7 publishes the zip):
-
-1. Extract `vpnb.cmd` / `vpnb.ps1` (prod) and `vpnb-dev.cmd` / `vpnb-dev.ps1` (dev) onto
-   your `PATH`.
-2. Ensure Docker Desktop is running.
-3. Run `vpnb --help` or `vpnb-dev --help` (auto-pulls if needed); use `update` to force refresh.
-
-Scripts live in `apps/clients/vpn-node-builder/scripts/` in the repository until
-release packaging is wired.
-
-## Direct Docker
+## Use Docker without the launcher
 
 ```bash
-docker pull ghcr.io/novassist-ai/vpn-node-builder:latest
 docker run --privileged --rm -it \
   -p 4495:4495 -p 4495:4495/udp \
+  -e "VPNB_WORKSPACE_NAME=$(basename "$(pwd)")" \
   -v "$(pwd):/work" -w /work \
   ghcr.io/novassist-ai/vpn-node-builder:latest \
   --help
 ```
 
-## Bastion image version
+Always set `VPNB_WORKSPACE_NAME`. If you do not set it, the workspace name is
+`work` for all projects. See [Workspace name](usage.md#workspace-name).
 
-The image is built with a default `TF_VAR_bastion_image_name` and cloud-specific publisher locators:
+## Commands of the launcher
 
-| Build env | Bastion image name |
-|-----------|-------------------|
-| **local CLI (`dev`)** | `mycs-node-image_dev` (fixed; build via Packer with `DEV_BUILD=dev`) |
-| **CI (`ci` / Actions)** | Latest `mycs-node-image_X.Y.Z-devN` AMI, or the name passed from the bastion workflow |
-| **prod** | Latest `mycs-node-image_X.Y.Z` AMI (resolved at image build via AWS) |
+The launcher does these commands on your computer. It does not send them to the
+container.
 
-| Locator | dev Docker | prod Docker |
-|---------|------------|-------------|
-| `TF_VAR_bastion_image_owner` (AWS) | `244289018343` | `975050267636` |
-| `TF_VAR_bastion_image_bucket_prefix` (GCP) | `mycsimages` | `mycsimages` |
-| `TF_VAR_bastion_image_storage_account_prefix` (Azure) | `mycs` | `mycs` |
-| `TF_VAR_bastion_image_container` (Azure) | `nodeimage` | `nodeimage` |
+| Command | Function |
+|---------|----------|
+| `pull` | Downloads the Docker image of the channel |
+| `update` | Deletes the local Docker image, and then downloads it again |
+| `--version` or `-V` | Shows the version of the launcher and of the Docker image |
 
+```text
+$ vpnb --version
+launcher 0.9.0
+image    0.9.0 (ghcr.io/novassist-ai/vpn-node-builder:latest)
+```
 
-No `appbricks-*` image names are used. `vpnb doctor` shows the bastion image
-name/pattern baked into the CLI/image (`TF_VAR_bastion_image_name`), plus
-publisher locators (`TF_VAR_bastion_image_owner`, GCS/Azure prefixes).
+## Update the CLI
 
-On AWS the name is a **glob** (`*` / `?`), not a regex — e.g.
-`mycs-node-image_0.1.0-dev*` matches `mycs-node-image_0.1.0-dev0`. A regex-style
-`.*` is also accepted and treated as `*`. Multiple matches use the most recent AMI.
+1. Update the launcher:
 
-Azure managed-image lookup uses the same wildcards (plus `_${region}` suffix) and
-picks the lexicographically last name. Google project images use the same
-wildcards after converting to GCP naming (`mycs-node-image-0-1-0-dev*`) and
-`most_recent` by creation time.
+   ```bash
+   brew update && brew upgrade vpn-node-builder
+   ```
 
-To override for deployments, set in `build-vars.sh`:
+2. Update the Docker image:
+
+   ```bash
+   vpnb update
+   ```
+
+A `brew upgrade` does not update the Docker image. The recipes, the Terraform
+modules and the node image name are in the Docker image. Thus, step 2 is
+necessary to get a new release.
+
+## Node image
+
+Each Docker image contains the name of a node image and the account that owns it.
+`vpnb doctor` shows the name.
+
+| Variable | Function | Development | Production |
+|----------|----------|-------------|------------|
+| `TF_VAR_bastion_image_name` | Node image name | Latest `X.Y.Z-devN` | Latest `X.Y.Z` |
+| `TF_VAR_bastion_image_owner` | AWS account that owns the AMI | `244289018343` | `975050267636` |
+| `TF_VAR_bastion_image_bucket_prefix` | Google bucket prefix | `mycsimages` | `mycsimages` |
+| `TF_VAR_bastion_image_storage_account_prefix` | Azure storage account prefix | `mycs` | `mycs` |
+| `TF_VAR_bastion_image_container` | Azure container | `nodeimage` | `nodeimage` |
+
+To use a different node image, set the variables in `build-vars.sh`:
 
 ```bash
 export TF_VAR_bastion_image_name=mycs-node-image_0.1.0-dev*
-# AWS AMI owner (dev vs prod accounts differ)
 export TF_VAR_bastion_image_owner=244289018343
-# Google / Azure publisher locators (usually unchanged)
-export TF_VAR_bastion_image_bucket_prefix=mycsimages
-export TF_VAR_bastion_image_storage_account_prefix=mycs
-export TF_VAR_bastion_image_container=nodeimage
 ```
 
-## Build the image locally
+On AWS, the name can contain the wildcards `*` and `?`. If more than one AMI
+agrees with the name, Terraform uses the most recent AMI.
 
-From the `mycs-node` repository root:
+## Next step
 
-```bash
-./apps/clients/vpn-node-builder/scripts/build-docker.sh dev dev
-docker run --rm ghcr.io/novassist-ai/vpn-node-builder:dev --version
-```
-
-See [Development](development.md) for native (non-Docker) work.
-
-## After install
-
-```bash
-mkdir my-nodes && cd my-nodes
-vpnb init
-# edit cloud-creds.sh and build-vars.sh
-vpnb doctor
-```
-
-See [Usage](usage.md) for deploy and VPN commands.
+Go to [Usage](usage.md).

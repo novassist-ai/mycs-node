@@ -1,49 +1,20 @@
-# Bastion Network Design
+# Network on the node
 
-This document describes how the bastion appliance routes traffic: interface layout, **nftables** packet filtering, road-warrior VPN forwarding, optional **VPN gateway** (site-to-site IPsec), Docker `DOCKER-USER` bypass, and operational troubleshooting.
+This document tells how the node routes, filters and changes network traffic.
 
-Runtime configuration is delivered as `/etc/mycs/config.yml` by Terraform (`cloud-inceptor/modules/bastion-config`).
-
----
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Configuration Model](#configuration-model)
-3. [Bootstrap and Script Responsibilities](#bootstrap-and-script-responsibilities)
-4. [Interface Layout](#interface-layout)
-5. [Base Router Behaviour](#base-router-behaviour)
-6. [Road-Warrior VPN Forwarding](#road-warrior-vpn-forwarding)
-7. [VPN Gateway Forwarding](#vpn-gateway-forwarding)
-8. [VPN Gateway NAT and Reachability](#vpn-gateway-nat-and-reachability)
-9. [Combined Topologies](#combined-topologies)
-10. [nftables Rule Reference](#nftables-rule-reference)
-11. [Packet Flow Diagrams](#packet-flow-diagrams)
-12. [Persistence and Boot](#persistence-and-boot)
-13. [Docker DOCKER-USER Forward Bypass](#docker-docker-user-forward-bypass)
-14. [Terraform Integration](#terraform-integration)
-15. [Troubleshooting](#troubleshooting)
-16. [Operational Notes](#operational-notes)
-
----
+- [Overview](#overview)
+- [Interfaces](#interfaces)
+- [Basic firewall rules](#basic-firewall-rules)
+- [VPN clients](#vpn-clients)
+- [Connections to other sites](#connections-to-other-sites)
+- [Docker](#docker)
+- [Saved rules and subsequent starts](#saved-rules-and-subsequent-starts)
+- [Problems](#problems)
 
 ## Overview
 
-The bastion is a **Linux router** with one or more Ethernet interfaces:
-
-| Role | Typical interface | Purpose |
-|------|-------------------|---------|
-| DMZ / NAT | First NIC (`eth0`, `ens3`, `ens5`, …) | Public or edge-facing; default route to the Internet |
-| Admin / internal LAN | Second NIC (optional) | VPC or private network segments |
-
-At first boot, `configure_network` applies netplan, enables IP forwarding, and installs **LAN** nftables forwarding and NAT rules. Road-warrior and VPN-gateway rules are added by each `configure_*` VPN script after its service is configured.
-
-Road-warrior VPN and VPN gateway are **orthogonal**:
-
-- **`vpn`** — how remote users connect *to* the bastion (exactly one of wireguard, openvpn, or ipsec).
-- **`vpn_gateway`** — how the bastion connects *out* to upstream IPsec peers (site-to-site).
-
-Either section may be omitted from `config.yml`.
+The node is a Linux router. Clients connect to it with a VPN. It sends their
+traffic to the internet, to the internal network, or to a different site.
 
 ```mermaid
 flowchart TB
@@ -77,81 +48,26 @@ flowchart TB
   NET -->|transit| GW
 ```
 
-For road-warrior VPN configuration details see [vpn-design.md](vpn-design.md). For site-to-site gateway peers see [vpn-gateway-design.md](vpn-gateway-design.md). For road-warrior + gateway interaction see [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md).
+Two sections of `/etc/mycs/config.yml` control the VPN connections. They do not
+depend on each other:
 
----
+| Section | Function | Document |
+|---------|----------|----------|
+| `vpn` | How clients connect to the node | [Client VPN](vpn-design.md) |
+| `vpn_gateway` | How the node connects to other sites | [VPN gateway](vpn-gateway-design.md) |
 
-## Configuration Model
+These scripts configure the network:
 
-YAML is parsed by `scripts/config/common` (`parse_yaml`) into bash variables prefixed with `config_`. Nested keys use underscores (e.g. `vpn_gateway.protocol` → `config_vpn_gateway_protocol`).
+| Script | Function |
+|--------|----------|
+| `configure_network` | Interfaces, routes, kernel configuration and basic firewall rules |
+| `configure_openvpn`, `configure_strongswan`, `configure_wireguard` | Firewall rules for VPN clients |
+| `configure_vpn_gateway`, `manage_vpn_gateway_peer` | Firewall rules for other sites |
+| `configure_docker` | Rules that let Docker and the VPN operate together |
 
-### Optional defaults
+The shared functions are in `common`. Their names start with `network_`.
 
-| Variable | Default |
-|----------|---------|
-| `config_vpn_type` | *(empty — no road-warrior VPN)* |
-| `config_vpn_subnet` | *(empty)* |
-| `config_vpn_gateway_enabled` | `no` |
-| `config_vpn_gateway_protocol` | `ipsec` |
-
-### `server.lan_interfaces`
-
-Comma-separated NIC descriptors. Each entry uses pipe-separated fields:
-
-```
-private_ip|interface_cidr|static_route_cidr|gateway|dhcp_start|dhcp_end
-```
-
-| Field | Meaning |
-|-------|---------|
-| `private_ip` | Static IP, DHCP (`""`), or disable (`x`) |
-| `interface_cidr` | Subnet on this link (e.g. `172.20.64.128/26`) |
-| `static_route_cidr` | Route installed on this interface (often `0.0.0.0/0` on DMZ) |
-| `gateway` | Next hop for static route |
-| `dhcp_*` | Optional DHCP range served by bastion |
-
-The **first** entry is always the DMZ/NAT interface.
-
-When `bastion_as_nat` is enabled in Terraform, the admin NIC static route for `global_internal_cidr` (e.g. `172.16.0.0/12`) is **cleared** in netplan to prevent a cloud-provisioned supernet route from stealing traffic destined for VPN peer CIDRs. At runtime, `vpn_gateway_remove_admin_supernet_routes` in `vpn_gateway_common` deletes any remaining conflicting static routes on the admin interface.
-
-### `vpn_gateway` (global defaults)
-
-`vpn_gateway` in `/etc/mycs/config.yml` supplies **global** strongSwan defaults. Individual peers are defined in `/data/strongswan/peers/<name>.yaml` and managed with `manage_vpn_gateway_peer`.
-
-| Key | Purpose |
-|-----|---------|
-| `enabled` | `yes` runs `configure_vpn_gateway` bootstrap |
-| `protocol` | `ipsec` (only supported value today) |
-| `local_id` | Local IKE identity (typically bastion FQDN) |
-
----
-
-## Bootstrap and Script Responsibilities
-
-| Script | Responsibility |
-|--------|----------------|
-| `configure_network` | netplan, sysctl, **LAN nftables** (no VPN rules) |
-| `configure_openvpn` / `configure_strongswan` / `configure_wireguard` | Protocol setup + **road-warrior nft rules** |
-| `configure_vpn_gateway` | Gateway bootstrap; peer swanctl + **VPN gateway nft rules** |
-| `manage_vpn_gateway_peer` | Runtime peer add/remove/list/apply |
-
-Shared routing helpers live in **`common`** (`network_*` functions).
-
-`init_instance` order:
-
-```
-mount_volume
-configure_network        ← netplan, sysctl, LAN nftables
-configure_users / apache / docker
-configure_powerdns
-configure_smtp / openvpn / strongswan / wireguard / vpn_gateway / ...
-```
-
-When `init_instance` exits, it writes `/var/log/network-configuration.dump` via `network_configuration_dump` in `network_dump`.
-
----
-
-## Interface Layout
+## Interfaces
 
 ```mermaid
 flowchart LR
@@ -168,117 +84,79 @@ flowchart LR
   ADM <--> LAN
 ```
 
-- **DMZ**: VPN listeners bind here; NAT to the Internet uses this interface as `-o $public_itf`.
-- **Admin/LAN**: Internal workloads; IKE often uses DMZ public IP with NAT-T.
+| Interface | Function |
+|-----------|----------|
+| External (first) | Connects to the internet. The VPN servers listen on this interface. |
+| Internal (second, optional) | Connects to the internal network |
 
-Static interfaces set `dhcp4: false` and `dhcp6: false` so cloud-init's ephemeral DHCP does not compete with systemd-networkd on secondary ENIs. When a `static_route_cidr` is configured, the address uses the interface subnet prefix (e.g. `/26`) rather than `/32` so connected routes apply reliably at boot.
+`server.lan_interfaces` contains the interfaces, with a comma between them. Each
+interface has these fields:
 
----
+```
+private_ip|interface_cidr|static_route_cidr|gateway|dhcp_start|dhcp_end
+```
 
-## Base Router Behaviour
+| Field | Function |
+|-------|----------|
+| `private_ip` | A fixed address. An empty field uses DHCP. `x` ignores the interface. |
+| `interface_cidr` | The network of the interface |
+| `static_route_cidr` | The destination of the route on this interface |
+| `gateway` | The next router for this route |
+| `dhcp_start`, `dhcp_end` | The addresses that the node supplies with DHCP. These fields are optional. |
 
-Applied by `configure_network`. VPN-specific nftables are added later by each `configure_*` VPN script.
+The first interface is always the external interface.
 
-### sysctl
+If the node does NAT for the internal network, Terraform does not set the route
+to the full internal network. Such a route can take the traffic that must go to a
+different site.
 
-- `net.ipv4.ip_forward=1` (written to `/etc/sysctl.conf` at first init; re-applied every boot via `rc.local`)
-- ICMP redirects disabled; `rp_filter=2` (loose)
+## Basic firewall rules
 
-### nftables tables
+`configure_network` enables IP forwarding and makes these `nftables` tables:
 
-Created by `network_nft_init` in `common`:
+| Table | Chain | Function |
+|-------|-------|----------|
+| `inet mycs_filter` | `input` | Traffic to the node |
+| `inet mycs_filter` | `forward` | Traffic through the node |
+| `ip mycs_nat` | `postrouting` | NAT for traffic that goes out |
+| `ip mycs_mangle` | `forward` | Maximum packet size for IPsec |
 
-| Table | Family | Chain | Hook |
-|-------|--------|-------|------|
-| `mycs_filter` | `inet` | `input` | input (filter) |
-| `mycs_filter` | `inet` | `forward` | forward (filter) |
-| `mycs_nat` | `ip` | `postrouting` | postrouting (srcnat) |
-| `mycs_mangle` | `ip` | `forward` | forward (mangle) |
+The basic rules do these functions:
 
-Base rules:
+1. They accept the packets of connections that exist.
+2. They discard packets that are not correct.
+3. They let the internal networks connect to the internet and to each other.
+4. They replace the source address of traffic to the internet (NAT).
 
-1. **input**: `ct state established,related accept`; `iif lo accept`; `ct state invalid drop`
-2. **forward**: `ct state established,related accept` (inserted at chain head)
-3. **Per LAN subnet**: `masquerade` on DMZ; forward NEW to Internet and peer LANs
-
-Example LAN masquerade:
+For example, for one internal network:
 
 ```nft
 insert rule ip mycs_nat postrouting oifname "ens3" ip saddr 172.20.64.128/26 masquerade
 insert rule inet mycs_filter forward iifname "ens4" oifname "ens3" ip saddr 172.20.64.128/26 ct state new accept
 ```
 
----
+## VPN clients
 
-## Road-Warrior VPN Forwarding
+Each VPN script adds rules for its VPN type.
 
-Configured when `vpn.type` and `vpn.subnet` are set. Routing is applied in `network_apply_roadwarrior_routing()` from the active VPN `configure_*` script via `network_apply_roadwarrior_vpn_nft`.
+| VPN | Port on the external interface | Traffic of the clients |
+|-----|--------------------------------|------------------------|
+| OpenVPN | The configured port, UDP or TCP | Interface `tun0` |
+| WireGuard | The configured port, UDP | Interface `wg0` |
+| IPsec | UDP 500 and 4500 | Packets with an IPsec policy |
 
-### Ingress (`network_apply_vpn_ingress_rules`)
-
-| Type | INPUT rule |
-|------|------------|
-| OpenVPN | `iifname $dmz $protocol dport $port accept` |
-| WireGuard | `iifname $dmz udp dport $port accept` |
-| IPsec | `udp dport { 500, 4500 } accept` |
-
-### Egress and forwarding
-
-| Type | Match | Internet | Internal LAN |
-|------|-------|----------|--------------|
-| OpenVPN | `iifname "tun0"` | forward to DMZ + `masquerade` | forward `tun0` → LAN |
-| WireGuard | `iifname "wg0"` | forward to DMZ + `masquerade` | forward `wg0` → LAN |
-| IPsec | `ipsec in/out ip saddr/daddr` | `masquerade` + IPsec policy rules | forward DMZ → LAN |
-
-IPsec MSS clamp (`mycs_mangle`):
+The rules send the client traffic to the internet with NAT, and to the internal
+network. For IPsec, a rule also decreases the maximum packet size:
 
 ```nft
 add rule ip mycs_mangle forward ipsec in ip saddr $vpn_subnet oifname $dmz \
   tcp flags syn,rst tcp option maxseg size 1361-1536 tcp option maxseg size set 1360
 ```
 
-See [vpn-design.md](vpn-design.md) for server configuration.
+## Connections to other sites
 
----
-
-## VPN Gateway Forwarding
-
-When `vpn_gateway.enabled: yes` or peer YAML exists under `/data/strongswan/peers/`, forward policy is managed in table `inet mycs_vpn_gateway` (`/data/network/etc/vpn-gateway-peers.nft`).
-
-Peer forward rules are generated by `vpn_gateway_regenerate_nft` in `vpn_gateway_common`. NAT bypass rules in `ip mycs_nat postrouting` prevent masquerade from breaking IPsec traffic selectors.
-
-For all peers, road-warrior subnet (`config_vpn_subnet`) is included in forward rules alongside `local_cidr`. Peers with `nat: yes` use SNAT to `nat_source` in postrouting instead of bypass-only.
-
-See [vpn-gateway-design.md](vpn-gateway-design.md) for peer schema, symmetric/asymmetric examples, and flows. See [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md) for road-warrior interaction.
-
----
-
-## VPN Gateway NAT and Reachability
-
-Peers default to **symmetric** reachability (`nat: no`, `remote_nat: no`). Optional **`nat: yes`** on a peer entry SNATs outbound traffic to `nat_source` (bastion admin IP); the remote peer should set **`remote_nat: yes`** and **`remote_nat_source`** so `remote_ts` is only the gateway `/32`.
-
-| Mode | On this bastion | `local_ts` | `remote_ts` | Postrouting |
-|------|-----------------|------------|-------------|-------------|
-| Symmetric | `nat: no` | admin + RW | `remote_cidr` + remote RW* | NAT bypass |
-| NAT originator | `nat: yes` | `nat_source/32` | `remote_cidr` + RW* | SNAT to `nat_source` |
-| NAT remote | `remote_nat: yes` | admin + RW | `remote_nat_source/32` | NAT bypass |
-
-\*Shared-pool guard omits `remote_peer_vpn_subnet` when it equals local `vpn.subnet`.
-
-Both sides initiate the tunnel (`start_action = start`). Full matrices and sequence diagrams: [vpn-gateway-design.md](vpn-gateway-design.md).
-
-### Traffic selectors (quick reference)
-
-| Selector | Outbound encrypted | Inbound decrypted |
-|----------|-------------------|-------------------|
-| **`local_ts`** | Source ∈ `local_ts` | Destination ∈ `local_ts` |
-| **`remote_ts`** | Destination ∈ `remote_ts` | Source ∈ `remote_ts` |
-
-```bash
-swanctl --list-sas | grep -E 'local|remote'
-```
-
-### nftables and postrouting
+The table `inet mycs_vpn_gateway` contains the rules for other sites. The function
+`vpn_gateway_regenerate_nft` makes the table from the peer files.
 
 ```mermaid
 flowchart LR
@@ -291,72 +169,15 @@ flowchart LR
   SRC --> FWD --> NAT --> XFRM --> ESP
 ```
 
-- **Forward:** bidirectional NEW + established/related for all peers.
-- **`nat: no`:** `vpn-gateway-nat-bypass` at postrouting chain head.
-- **`nat: yes`:** `vpn-gateway-nat-snat` to `nat_source` before DMZ masquerade.
+IPsec accepts only packets with the correct source and destination addresses.
+Thus, NAT must not change these packets, or must change them to the correct
+address. The rules for this are at the start of the `postrouting` chain, before
+the usual NAT rule. See
+[Firewall and NAT rules](vpn-gateway-design.md#firewall-and-nat-rules).
 
-### Two VPN planes on one bastion
+strongSwan puts its routes in table 220. The node has a rule that uses this table.
 
-| Connection | Purpose | Selectors |
-|------------|---------|-----------|
-| `ikev2-eap-tls` | Road warriors | `0.0.0.0/0`, pool `vpn.subnet` |
-| `vpn-gateway-<name>` | Remote bastion | Per-peer `local_ts` / `remote_ts` |
-
-Road-warrior clients reach remote LAN via: decrypt RW SA → forward → encrypt gateway SA (if policy matches).
-
----
-
-## Combined Topologies
-
-### A — Router only
-
-No `vpn` or `vpn_gateway` sections. Base LAN ↔ Internet forwarding only.
-
-### B — Road-warrior only
-
-```yaml
-vpn:
-  type: ipsec   # or openvpn / wireguard
-  subnet: 192.168.111.0/24
-```
-
-Road warriors reach local admin LAN and Internet per `vpn.tunnel_client_traffic`. No site-to-site tunnel.
-
-### C — VPN gateway only
-
-```yaml
-vpn_gateway:
-  enabled: yes
-  protocol: ipsec
-```
-
-Peers added at runtime with `manage_vpn_gateway_peer add`. Symmetric peers reach each other's admin LAN; NAT peers see [vpn-gateway-design.md](vpn-gateway-design.md).
-
-### D — Road-warrior + VPN gateway (typical multi-site)
-
-Both sections present. Local admin and road-warrior clients can reach remote admin when selectors allow (symmetric or NAT originator).
-
-```mermaid
-flowchart TB
-  RW[Road warrior]
-  LAN[Local admin LAN]
-  B[Bastion]
-  T[Site-to-site tunnel]
-  RLAN[Remote admin LAN]
-
-  RW --> B
-  LAN --> B
-  B --> T
-  T --> RLAN
-```
-
-Example (asymmetric NAT): OVH `nat: yes` toward AWS; AWS `remote_nat: yes` toward OVH. Details: [vpn-gateway-design.md § Asymmetric NAT peering](vpn-gateway-design.md#asymmetric-nat-peering-ovh--aws).
-
----
-
-## nftables Rule Reference
-
-Rule generation order:
+### Sequence of the rules
 
 ```
 1. network_nft_init (configure_network)
@@ -367,139 +188,44 @@ Rule generation order:
 6. network_nft_save after each VPN script
 ```
 
-`rc.local` loads `/data/network/etc/nftables.conf` on every boot with `nft -f`.
+## Docker
 
-VPN gateway postrouting uses `vpn-gateway-nat-bypass` (symmetric) or `vpn-gateway-nat-snat` (NAT peers), inserted at **position 0** in `ip mycs_nat postrouting`.
+Docker makes its own firewall rules. These rules discard all forwarded traffic
+that Docker does not know. Thus, Docker can stop the VPN traffic.
 
----
+To prevent this, the node adds rules to the `DOCKER-USER` chain. The rules accept
+the traffic of the VPN clients, the internal networks and the other sites.
 
-## Packet Flow Diagrams
+| Component | Function |
+|-----------|----------|
+| `boot_docker_pihole` | Starts Docker and Pi-hole, and then adds the rules |
+| `apply_docker_user_forward` | Adds the rules. You can run it more than one time. |
+| `docker.service.d/cloud-inceptor-forward.conf` | Adds the rules when Docker starts |
 
-### LAN host → remote admin LAN (symmetric site-to-site)
+The sequence is important. The basic firewall rules must be ready before Docker
+starts. The `DOCKER-USER` rules must be the last step, because Pi-hole can make the
+Docker chains again.
 
-Applies when peer has `nat: no` and cloud routes send `remote_cidr` to this bastion.
+## Saved rules and subsequent starts
 
-```mermaid
-sequenceDiagram
-  participant H as Host on A_admin
-  participant B as Bastion A
-  participant IPsec as CHILD SA
-  participant P as Bastion B
-  participant J as Host on B_admin
+| Path | Contents |
+|------|----------|
+| `/etc/netplan/99-bastion-network-config.yaml` | The interfaces |
+| `/data/network/etc/nftables.conf` | The basic rules and the rules for VPN clients |
+| `/data/network/etc/vpn-gateway-peers.nft` | The rules for other sites |
 
-  H->>B: dst ∈ B_admin
-  B->>B: nft forward; NAT bypass
-  B->>IPsec: match local_ts / remote_ts
-  IPsec->>P: ESP
-  P->>J: deliver
-  J-->>H: reply
-```
+At each start, `rc.local` loads the saved rules. The scripts do not calculate them
+again. The `DOCKER-USER` rules are not saved. The node adds them at each start.
 
-### Road-warrior → remote admin LAN (combined topology D)
+The rules are on the data volume. Thus, a new VM with an old data volume can have
+old rules. `configure_network` always makes the basic rules again before it saves
+them.
 
-Requires matching **negotiated** traffic selectors on both sides (`remote_peer_vpn_subnet` when RW enabled).
+## Problems
 
-```mermaid
-flowchart LR
-  RW[Road warrior]
-  BA[Bastion A]
-  SA[Gateway CHILD SA]
-  BB[Bastion B]
-  RJ[Remote host]
+Run these commands as `root`.
 
-  RW --> BA
-  BA --> SA
-  SA --> BB
-  BB --> RJ
-```
-
-If `swanctl --list-sas` shows only admin subnets, road-warrior → remote-LAN may fail until selectors include the RW pool (see shared-pool guard in [vpn-gateway-design.md](vpn-gateway-design.md)).
-
-### Return path and policy routing
-
-strongSwan installs routes in **table 220**. The bastion ensures `ip rule pref 220 lookup 220`. Replies to remote subnets must follow IPsec policies installed for the CHILD SA. Admin supernet routes on the admin NIC must not steal peer CIDRs — see [vpn-gateway-design.md](vpn-gateway-design.md#admin-supernet-route-removal).
-
----
-
-## Persistence and Boot
-
-| Path | Purpose |
-|------|---------|
-| `/data/network/etc/nftables.conf` | Saved `mycs_filter`, `mycs_nat`, `mycs_mangle` tables |
-| `/etc/netplan/99-bastion-network-config.yaml` | Interface configuration |
-| `/data/network/etc/vpn-gateway-peers.nft` | VPN gateway forward table (loaded by systemd) |
-
-On every boot:
-
-- `rc.local` → `network_apply_boot_network` (nftables, sysctl, refresh `DOCKER-USER` if dockerd already up)
-- `cloud-inceptor-docker-pihole.service` → start `dockerd` and Pi-Hole **after** `rc-local.service`; apply `DOCKER-USER` last
-- `cloud-inceptor-vpn-gateway-peers.service` → reload gateway nft, NAT bypass, policy routing, remove admin supernet routes
-- `cloud-inceptor-vpn-gateway-dnsdist.service` → re-initiate peers and restart dnsdist peer backends after strongSwan is up
-- `cloud-inceptor-docker-forward.service` → apply `DOCKER-USER` forward bypass after `dockerd` is up
-
-Stock `nftables.service` is disabled at image build time.
-
-### cloud-init vs reboot
-
-**cloud-init user-data runs once** on first boot. Each `configure_*` script checks `/usr/local/etc/.{service}_installed` and exits immediately on later boots.
-
-**Reboot path:** `rc.local` loads the persisted `/data/network/etc/nftables.conf`. No cloud-init re-run; no rule regeneration unless you remove marker files and re-run `configure_network`.
-
-### Why nftables.conf can be incomplete (root cause)
-
-LAN masquerade/forward rules are **generated from `config.yml`** during `configure_network`. They are then saved into `nftables.conf` together with any VPN rules added later by `configure_strongswan` / `configure_vpn_gateway`.
-
-**Bug (fixed):** when `/data/network/etc/nftables.conf` already existed on the data volume, `configure_network` restored it and **skipped LAN rule creation**, trusting the file to be complete. A volume that outlives a bastion VM replacement can carry a stale file. Additionally, `init_instance` used to **continue** after `configure_network` failed, allowing `configure_strongswan` to call `network_nft_save` with VPN-only rules and overwrite the persisted file before LAN rules ever existed.
-
-**Fix:** `configure_network` always applies LAN rules after restore/init, sets `.network_installed`, then saves. `init_instance` aborts if `configure_network` fails. `network_nft_save` refuses to run before `.network_installed` exists.
-
----
-
-## Docker DOCKER-USER Forward Bypass
-
-Docker installs an `ip filter FORWARD` chain with **policy DROP** and an empty **`DOCKER-USER`** chain when `dockerd` starts. Bastion VPN rules live in **`inet mycs_filter`** (policy accept). After reboot, `dockerd` is socket-activated and may stay down until explicitly started; without `dockerd`, `DOCKER-USER` does not exist and `net.ipv4.ip_forward` may remain disabled despite `/etc/sysctl.conf`.
-
-**Boot order matters:** `rc.local` must load nftables masquerade/forward rules before `dockerd` starts. If Docker starts first, its `FORWARD` DROP policy blocks RW and LAN egress until `DOCKER-USER` bypass rules are applied — and Pi-Hole `docker compose up` can recreate Docker iptables chains, so bypass rules must be applied **last** in `boot_docker_pihole`.
-
-`configure_docker` installs:
-
-| Component | Purpose |
-|-----------|---------|
-| `boot_docker_pihole` | Start `dockerd`, bring up Pi-Hole compose, apply `DOCKER-USER` rules |
-| `apply_docker_user_forward` | Idempotently inserts `ACCEPT` in `DOCKER-USER` per forward CIDR |
-| `docker.service.d/cloud-inceptor-forward.conf` | `ExecStartPost` re-applies rules on every `dockerd` start |
-| `cloud-inceptor-docker-pihole.service` | Oneshot starts `dockerd` and Pi-Hole after boot |
-| `cloud-inceptor-docker-forward.service` | Oneshot applies rules after `dockerd` is up on boot |
-
-Docker `DOCKER-USER` rules are **not** saved in `/data/network/etc/nftables.conf` (iptables; recreated when `dockerd` starts). Jumpbox NAT uses **nftables** masquerade/forward in `mycs_nat` / `mycs_filter`, persisted in `nftables.conf`.
-
-CIDRs from `network_collect_docker_user_forward_cidrs`: road-warrior subnet, LAN prefixes, VPN gateway transit sources.
-
----
-
-## Terraform Integration
-
-`cloud-inceptor/modules/bastion-config/bastion.tf` emits `vpn_gateway:` with:
-
-| Terraform variable | YAML key |
-|--------------------|----------|
-| `vpn_gateway_enabled` | `vpn_gateway.enabled` |
-| `vpn_gateway_protocol` | `vpn_gateway.protocol` |
-| *(derived)* | `vpn_gateway.local_id` ← bastion FQDN |
-
-Peer-specific settings (remote host, CIDRs, CA PEMs) are **not** in Terraform; they are managed via peer YAML at runtime.
-
-Bootstrap modules pass `vpn_gateway_peer_cidrs` for security group rules allowing ingress from remote peer admin CIDRs.
-
-For LAN reachability to `remote_cidr`, add VPC routes pointing at the bastion instance.
-
----
-
-## Troubleshooting
-
-### Health check script (run as root)
-
-Use this consolidated check on either bastion when diagnosing site-to-site connectivity:
+### Examine the full network
 
 ```bash
 echo "=== $(hostname) $(date -u) ==="
@@ -533,81 +259,61 @@ echo "--- charon log ---"
 journalctl -u strongswan -n 40 --no-pager
 ```
 
-Run `swanctl` as **root** — non-root users get `Permission denied` on `/var/run/charon.vici`.
+Replace the names in angle brackets with your addresses.
 
-### Ping fails with "Destination Host Unreachable" to remote LAN
+### The node cannot connect to an internal network of a different site
 
-**Symptom:** Tunnel appears configured but ping from bastion admin subnet to remote jumpbox fails; `swanctl --list-sas` may show 0 bytes/packets.
+Look for these causes in this sequence:
 
-**Causes and fixes validated in OVH ↔ AWS testing:**
+1. **The source address is not correct.** Use the internal address of the node:
 
-1. **Wrong source IP** — Ping from DMZ IP when traffic selectors only include admin subnet.
    ```bash
-   # Use admin interface IP explicitly
-   ping -I 172.20.64.189 -c2 172.20.9.249
+   ping -I <internal_ip> -c2 <remote_ip>
    ```
 
-2. **Conflicting admin supernet route** — OpenStack/AWS may install `172.16.0.0/12 via <admin-gateway> dev <admin-nic>`, intercepting traffic to remote peer CIDRs.
+2. **A different route takes the traffic.** Look for a route to a large network on
+   the internal interface. The command `manage_vpn_gateway_peer apply` removes it:
+
    ```bash
-   ip route show dev ens4   # admin NIC
-   # Fix: Terraform clears static route when bastion_as_nat=true
-   # Runtime: manage_vpn_gateway_peer apply runs vpn_gateway_remove_admin_supernet_routes
+   ip route show dev <internal_interface>
    ```
 
-3. **NAT masquerade before VPN bypass** — Traffic masqueraded before IPsec policy match.
+3. **NAT changes the packets.** The `vpn-gateway` rules must come before the
+   `masquerade` rules:
+
    ```bash
    nft -a list chain ip mycs_nat postrouting | head -20
-   # vpn-gateway-nat-bypass rules must appear BEFORE masquerade rules
-   sudo manage_vpn_gateway_peer apply
    ```
 
-4. **Policy routing not active**
+4. **The strongSwan routes are not in use.** The output must show
+   `from all lookup 220`:
+
    ```bash
    ip rule list | grep 220
-   # Should show: 220: from all lookup 220
    ```
 
-### swanctl --list-sas empty after apply
-
-**Symptom:** No IKE/CHILD SAs after `manage_vpn_gateway_peer apply`.
-
-**Causes:**
-
-- Peer not initiated — both sides auto-initiate on apply; check `journalctl -u strongswan`.
-- `swanctl --initiate` failed (WARNING in apply output).
-
-**Fix:**
+If you corrected a problem, or if there is no connection, apply the peers again:
 
 ```bash
 sudo manage_vpn_gateway_peer apply
 swanctl --list-sas
 ```
 
-### Road-warrior clients cannot reach remote peer LAN
+### VPN clients cannot connect to a different site, but the node can
 
-**Symptom:** Bastion admin subnet ping works; VPN clients cannot.
+The connection does not include the network of the VPN clients. See
+[VPN clients and other sites](vpn-gateway-design.md#vpn-clients-and-other-sites).
 
-**Causes:**
-
-1. **Negotiated SA is admin-only** — `swanctl --list-sas` does not include `vpn.subnet`.
-2. **Missing `remote_peer_vpn_subnet`** — or omitted due to **shared `vpn_network`** with local pool.
-
-**Fix:** Verify negotiated TS; use distinct `vpn_network` per site if RW cross-site is required. NAT originator (`nat: yes`) SNATs RW traffic to `nat_source`.
-
-### Docker blocking forwarded traffic after reboot
+### Docker stops forwarded traffic after a restart
 
 ```bash
 iptables -S DOCKER-USER
 sudo /usr/local/lib/cloud-inceptor/apply_docker_user_forward
 ```
 
-### Jumpbox or LAN host cannot reach Internet (gateway OK)
+### Internal computers cannot connect to the internet
 
-**Symptom:** Hosts on the admin subnet ping the bastion gateway but not the Internet.
-
-**Cause:** Incomplete `/data/network/etc/nftables.conf` (see [Why nftables.conf can be incomplete](#why-nftablesconf-can-be-incomplete-root-cause) above).
-
-**Fix:** Re-run network configuration (writes complete rules and re-saves):
+The saved firewall rules are possibly incomplete. Configure the network again:
 
 ```bash
 sudo rm -f /usr/local/etc/.network_installed
@@ -615,7 +321,7 @@ sudo /usr/local/lib/cloud-inceptor/configure_network
 sudo manage_vpn_gateway_peer apply   # if site-to-site VPN is enabled
 ```
 
-### Full network dump
+### Write the network status to a file
 
 ```bash
 sudo /usr/local/lib/cloud-inceptor/network_dump /tmp/netdump.txt success
@@ -623,7 +329,7 @@ less /tmp/netdump.txt
 cat /var/log/network-configuration.dump
 ```
 
-### Init / configure_network logs
+### Read the logs
 
 ```bash
 sudo tail -100 /var/log/configure_network.log
@@ -631,22 +337,9 @@ sudo nft list ruleset | less
 ip -4 addr; ip route; ip rule list
 ```
 
----
+## Precautions
 
-## Operational Notes
-
-1. **Overlapping CIDRs** — Avoid overlap between `vpn.subnet`, LAN subnets, and peer `remote_cidr`.
-2. **strongSwan unit** — Ubuntu 24.04+ uses `strongswan.service` with `swanctl`; legacy `ipsec.conf` is not used.
-3. **Re-running scripts** — Marker files under `/usr/local/etc/.{service}_installed` prevent duplicate configuration.
-4. **nftables only** — Tables `mycs_filter`, `mycs_nat`, `mycs_mangle`; IPsec rules require kernel xfrm/`ipsec` expression support.
-5. **Agent plugin warnings** — `agent plugin requires CAP_SETUID` from `swanctl` as non-root is harmless; always run diagnostics as root.
-
----
-
-## Related Documentation
-
-- [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md) — road-warrior + gateway interaction
-- [vpn-design.md](vpn-design.md) — Road-warrior VPN (OpenVPN, WireGuard, IKEv2)
-- [vpn-gateway-design.md](vpn-gateway-design.md) — Site-to-site peers, Terraform export, operations
-- [dns-design.md](dns-design.md) — Internal DNS (DNSDist, recursor, local zones)
-- [runtime-bootstrap-design.md](runtime-bootstrap-design.md) — First-boot orchestration
+- Do not use the same addresses for the VPN clients, the internal network and
+  other sites.
+- Do not start the standard `nftables.service`. The node loads its own rules.
+- Run `swanctl` as `root`. Other users get a permission error.

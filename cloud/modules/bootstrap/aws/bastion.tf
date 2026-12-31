@@ -25,8 +25,7 @@ resource "aws_instance" "bastion" {
 }
 
 #
-# Attached disk for saving persistant data. This disk needs to be
-# large enough for any installation packages concourse downloads.
+# Attached disk for saving persistent data.
 #
 
 resource "aws_ebs_volume" "bastion-data" {

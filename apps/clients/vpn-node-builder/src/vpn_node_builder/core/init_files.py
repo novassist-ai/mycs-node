@@ -51,14 +51,16 @@ export TF_VAR_country="US"
 
 export TF_VAR_idle_shutdown_time=60
 
-# One of ipsec/openvpn. For wireguard configuration
-# use the MyCS client.
+# The VPN type. Use one of these values:
+#   ipsec - IPsec/IKEv2
+#   ovpn  - OpenVPN
+# vpnb does not support WireGuard (wg).
 export TF_VAR_vpn_type=ipsec
 
 export TF_VAR_vpn_users="user1|password1,user2|password2"
 
 # Bastion appliance image (public cloud sandbox recipes).
-# Docker image `novassist/vpn-node-builder` sets these at build time:
+# Docker image `ghcr.io/novassist-ai/vpn-node-builder` sets these at build time:
 #   TF_VAR_bastion_image_name
 #   TF_VAR_bastion_image_owner                  (AWS AMI account)
 #   TF_VAR_bastion_image_bucket_prefix          (GCP GCS prefix)

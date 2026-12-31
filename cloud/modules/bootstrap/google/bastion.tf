@@ -67,8 +67,7 @@ resource "google_compute_instance" "bastion" {
 }
 
 #
-# Attached disk for saving persistant data. This disk needs to be
-# large enough for any installation packages concourse downloads.
+# Attached disk for saving persistent data.
 #
 
 resource "google_compute_disk" "bastion-data" {
