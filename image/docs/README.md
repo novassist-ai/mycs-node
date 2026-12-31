@@ -1,33 +1,13 @@
-# Bastion Image Design Documentation
+# Node image documentation
 
-Index of design documents for the `mycs-node/image` module.
+| Document | Contents |
+|----------|----------|
+| [Node image build](build-design.md) | How Packer makes the image |
+| [KVM image build](qcow2-build.md) | How to make an image for KVM |
+| [Node configuration at the first start](runtime-bootstrap-design.md) | The configuration file and the scripts |
+| [Network](network-design.md) | Interfaces, firewall, NAT and Docker |
+| [DNS](dns-design.md) | PowerDNS, DNSDist and Pi-hole |
+| [Client VPN](vpn-design.md) | OpenVPN, IPsec and WireGuard for clients |
+| [VPN gateway](vpn-gateway-design.md) | IPsec connections between sites |
 
----
-
-## Build and Bootstrap
-
-| Document | Topics |
-|----------|--------|
-| [build-design.md](build-design.md) | Packer, build scripts, `install_packages`, Docker build env, GitHub Actions |
-| [runtime-bootstrap-design.md](runtime-bootstrap-design.md) | `init_instance`, configure script order, markers, first-boot troubleshooting |
-
-## Runtime Subsystems
-
-| Document | Topics |
-|----------|--------|
-| [network-design.md](network-design.md) | netplan, nftables, NAT, forwarding, Docker bypass, VPN gateway NAT, network troubleshooting |
-| [ipsec-vpn-connectivity-design.md](ipsec-vpn-connectivity-design.md) | Road-warrior + VPN gateway interaction |
-| [dns-design.md](dns-design.md) | PowerDNS, DNSDist, Pi-hole, internal zones |
-| [vpn-design.md](vpn-design.md) | OpenVPN, WireGuard, StrongSwan IKEv2 road-warrior |
-| [vpn-gateway-design.md](vpn-gateway-design.md) | Site-to-site IPsec peers, OVH↔AWS peering, gateway troubleshooting |
-
-## Supplementary
-
-| Document | Topics |
-|----------|--------|
-| [build.md](build.md) | Legacy YAML schema (OpenVPN, Squid, Concourse) |
-| [git-crypt.md](git-crypt.md) | git-crypt key injection |
-
----
-
-Return to [README.md](../README.md).
+Return to the [image README](../README.md).

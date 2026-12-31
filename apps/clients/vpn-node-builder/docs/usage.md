@@ -1,260 +1,271 @@
 # Usage
 
-How to operate `vpnb` day to day. For install paths see
-[Installation](installation.md); for architecture see [Design](design.md).
+This document tells you how to use `vpnb`. To install it, see
+[Installation](installation.md).
 
-## Typical workflow
+- [Usual procedure](#usual-procedure)
+- [Configuration files](#configuration-files)
+- [Workspace name](#workspace-name)
+- [Commands](#commands)
 
-1. Create an empty project directory (this becomes your working dir).
-2. Run `vpnb init` and accept the [EULA](https://novassist.ai/legal/).
-3. Edit `cloud-creds.sh` and `build-vars.sh` (set credentials for the clouds you
-   use, DNS/cert options, and VPN users). The deployment name is derived from the
-   project directory name, so you no longer set `TF_VAR_name`. Under Docker the
-   host folder name is passed in via `VPNB_WORKSPACE_NAME` (see below); you can
-   also set that variable yourself to pin an explicit workspace name.
-4. Optionally run `vpnb doctor` and `vpnb show-regions <cloud>`.
-5. Deploy with `vpnb deploy-node <NODE_TYPE> <CLOUD> …`.
-6. Manage running nodes with `vpnb show-nodes`, download VPN config, or destroy.
+## Usual procedure
 
-Public clouds require a region (`-r`). Local targets `vagrant-vbox` and `docker`
-do not.
+1. Make an empty project directory and go to it:
 
----
+   ```bash
+   mkdir my-nodes && cd my-nodes
+   ```
 
-## Command summary
+2. Make the configuration files, and accept the
+   [license agreement](https://novassist.ai/legal/):
 
-| Command | Purpose |
-|---------|---------|
-| `vpnb init` | Create `cloud-creds.sh` / `build-vars.sh` stubs |
-| `vpnb show-regions` | List regions for aws / azure / google |
-| `vpnb deploy-node` | Plan or apply a recipe |
-| `vpnb reinit-node` | Re-run Terraform init for an existing deployment |
-| `vpnb destroy-node` | Destroy a deployment |
-| `vpnb destroy-all` | Destroy every deployment + delete state buckets |
-| `vpnb show-nodes` | Interactive list + actions |
-| `vpnb download-vpn-config` | Download VPN client files |
-| `vpnb start-tunnel` | Run obfuscation tunnel client |
-| `vpnb doctor` | Soft path / tool diagnostics |
+   ```bash
+   vpnb init
+   ```
 
-Almost all commands require EULA acceptance (stored under `.workspace/run/`).
-Deploy-oriented commands also require tools on `PATH` and the two control files
-in the working directory (`vpnb doctor` reports these without failing hard).
-`cloud-creds.sh`, `build-vars.sh`, and per-run `input-vars.sh` are **sourced via
-bash** (same as the legacy spacenode CLI), so shell expansions in those files
-resolve correctly.
+3. Put your cloud credentials in `cloud-creds.sh`.
+4. Set the VPN type and the VPN users in `build-vars.sh`.
+5. Make sure that the configuration is correct:
 
----
+   ```bash
+   vpnb doctor
+   vpnb show-regions aws
+   ```
 
-## `vpnb init`
+6. Show the plan. This step does not change the cloud resources:
+
+   ```bash
+   vpnb deploy-node sandbox aws -r us-east-1 -s
+   ```
+
+7. Deploy the node:
+
+   ```bash
+   vpnb deploy-node sandbox aws -r us-east-1
+   ```
+
+8. Download the VPN client configuration:
+
+   ```bash
+   vpnb download-vpn-config sandbox aws -r us-east-1 -u user1 -p password1
+   ```
+
+9. Import the files from `configs/<node_name>/` into your VPN client.
+
+To destroy the node when you do not need it, run
+`vpnb destroy-node sandbox aws -r us-east-1`.
+
+## Configuration files
+
+The two files are bash scripts. `vpnb` runs them with bash and reads the
+variables. The files contain passwords and credentials. **Do not put them in a
+git repository.**
+
+### `cloud-creds.sh`
+
+Set the variables only for the clouds that you use.
+
+| Cloud | Variables |
+|-------|-----------|
+| AWS | `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` |
+| Google | `GOOGLE_CREDENTIALS` (path of the key file), `GOOGLE_PROJECT` |
+| Azure | `ARM_SUBSCRIPTION_ID`, `ARM_TENANT_ID`, `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET` |
+
+If you use Docker, put the Google key file in the project directory. Then set
+`GOOGLE_CREDENTIALS` to `/work/<file name>`.
+
+### `build-vars.sh`
+
+| Variable | Function |
+|----------|----------|
+| `TF_VAR_vpn_type` | The VPN type. See the table that follows. |
+| `TF_VAR_vpn_users` | A list of VPN users: `"user1\|password1,user2\|password2"` |
+| `TF_VAR_idle_shutdown_time` | The time in minutes before a node with no clients stops |
+| `TF_VAR_mask_vpn_traffic` | `yes` starts the servers that hide OpenVPN traffic |
+| `TF_VAR_attach_dns_zone` | `true` gives the node a name in your DNS zone |
+| `TF_VAR_aws_dns_zone` | The name of your DNS zone in AWS |
+| `TF_VAR_certify_bastion` | `true` gets a certificate from Let's Encrypt. A DNS zone is necessary. |
+| `TF_VAR_company_name` and other names | The data for the certificate that the node signs |
+
+Change the example passwords before you deploy a node.
+
+### VPN types
+
+| Value | VPN | `vpnb` |
+|-------|-----|--------|
+| `ipsec` | IPsec/IKEv2 | Supported. This is the default. |
+| `ovpn` | OpenVPN | Supported |
+| `wg` | WireGuard | **Not supported.** `deploy-node` stops with an error. |
+
+`openvpn` is not a correct value. Earlier releases deployed IPsec for this value.
+Now `deploy-node` stops with an error. If you have a node that was deployed with
+this value, use `ipsec` to keep its VPN type.
+
+You can destroy a WireGuard node that an earlier release deployed. You cannot
+update it while its type is WireGuard.
+
+## Workspace name
+
+`vpnb` makes the names of the nodes and of the state storage from the workspace
+name. The default is the name of the project directory. `vpnb` changes the name
+to lowercase, and replaces other characters with `-`.
+
+To use a different name, set `VPNB_WORKSPACE_NAME`.
+
+> **Caution:** Do not change the workspace name after you deploy a node. `vpnb`
+> cannot find the state of the node with a different name.
+
+## Commands
+
+| Command | Function |
+|---------|----------|
+| [`init`](#init) | Makes the configuration files |
+| [`doctor`](#doctor) | Shows the configuration and possible problems |
+| [`show-regions`](#show-regions) | Shows the regions of a cloud |
+| [`deploy-node`](#deploy-node) | Deploys or updates a node |
+| [`show-nodes`](#show-nodes) | Shows the nodes and does an action on a node |
+| [`download-vpn-config`](#download-vpn-config) | Downloads the VPN client files |
+| [`start-tunnel`](#start-tunnel) | Starts a tunnel that hides VPN traffic |
+| [`reinit-node`](#reinit-node) | Initializes Terraform again |
+| [`destroy-node`](#destroy-node) | Destroys a node |
+| [`destroy-all`](#destroy-all) | Destroys all nodes and the state storage |
+
+`<NODE_TYPE>` is usually `sandbox`. `<CLOUD>` is `aws`, `azure`, `google`,
+`vagrant-vbox` or `docker`. A region is necessary for `aws`, `azure` and `google`.
+If you do not give an argument, `vpnb` shows the permitted values.
+
+Add `-d` to a command to show the commands that `vpnb` runs.
+
+### `init`
 
 ```bash
 vpnb init
 ```
 
-Creates stubs **only if missing** (never overwrites):
+This command makes `cloud-creds.sh` and `build-vars.sh`. It does not change files
+that exist.
 
-| File | Purpose |
-|------|---------|
-| `cloud-creds.sh` | `AWS_*`, `GOOGLE_*`, `ARM_*` |
-| `build-vars.sh` | DNS, cert DN, VPN users, idle timeout (name is derived) |
+### `doctor`
 
-Also ensures `.workspace/run` and `.workspace/templates` exist. Templates link
-to cookbook recipes when the cookbook path is resolvable.
+```bash
+vpnb doctor
+```
 
-Cert DN defaults use NovAssist branding (`novassist` / `novassist dev`).
+This command shows the paths, the workspace name, the node image, the tools, the
+credentials and the state storage. It does not change your cloud resources. Read
+the hints at the end of the output.
 
-`init` does **not** require Terraform or cloud CLIs.
-
-### Workspace name (`VPNB_WORKSPACE_NAME`)
-
-`TF_VAR_name` and the state bucket names are derived from the **workspace name**,
-which is normally the project directory's basename (slugified: lowercased,
-non-alphanumeric → `-`).
-
-Under Docker the project is mounted at the fixed path `/work`, so the directory
-name inside the container is always `work`. To keep names stable and matching a
-native run, the launchers (`vpnb`, `vpnb-dev`, and the Windows/PowerShell
-variants) pass the **host** folder name into the container via the
-`VPNB_WORKSPACE_NAME` environment variable. You can also set
-`VPNB_WORKSPACE_NAME` yourself (in your shell or `build-vars.sh`) to pin an
-explicit workspace name regardless of the folder. Run `vpnb doctor` to see the
-resolved name and its source.
-
----
-
-## `vpnb show-regions`
+### `show-regions`
 
 ```bash
 vpnb show-regions <aws|azure|google>
 ```
 
-Validates credentials from `cloud-creds.sh`, then lists regions via the provider
-CLI.
-
----
-
-## `vpnb deploy-node`
+### `deploy-node`
 
 ```bash
 vpnb deploy-node <NODE_TYPE> <CLOUD> [options]
 ```
 
-Examples:
+| Option | Function |
+|--------|----------|
+| `-r`, `--region` | The region of the node |
+| `-s`, `--show` | Shows the plan only |
+| `-u`, `--upgrade` | Replaces the VM and keeps the data volume |
+| `-b`, `--rebuild` | Replaces the VM **and deletes the data volume** |
+| `-i`, `--init` | Initializes Terraform again |
+| `-c`, `--clean` | Deletes the local Terraform files, and then initializes Terraform |
+| `-a`, `--no-idle-shutdown` | Keeps the node on when it has no clients |
+| `--dev` | Shows the inputs that come from a different node |
 
-```bash
-vpnb deploy-node sandbox aws -r us-east-1
-vpnb deploy-node sandbox vagrant-vbox
-vpnb deploy-node sandbox aws -r us-east-1 -s    # plan only
-vpnb deploy-node sandbox aws -r us-east-1 -u    # rebuild bastion VM (keep data volume)
-vpnb deploy-node sandbox aws -r us-east-1 -b    # rebuild bastion VM + data volume
-vpnb deploy-node            # lists available NODE_TYPE values
-vpnb deploy-node sandbox    # lists available CLOUD targets for that type
-```
+> **Caution:** A deploy starts immediately. `vpnb` does not ask for approval of
+> the plan. Use `-s` first to examine the changes.
 
-| Option | Meaning |
-|--------|---------|
-| `-r/--region` | Required for aws / azure / google (lists regions if omitted) |
-| `-c/--clean` | Remove `.terraform*` then init |
-| `-i/--init` | Force Terraform init |
-| `-u/--upgrade` | Taint bastion VM (`@resource_instance_list`) before apply; keeps data store |
-| `-b/--rebuild` | Taint bastion VM and data store (`@resource_instance_data_list`) before apply |
-| `-a/--no-idle-shutdown` | Disable idle shutdown action |
-| `-s/--show` | `terraform plan` only (no apply) |
-| `-d/--debug` | Trace external commands (`+ …`) |
-| `--dev` | Print dependent-recipe input variables |
+To get a new node image on a node that exists, use `-u`.
 
-**Dependent recipes** use:
+The results are in `.workspace/run/<node_type>/<cloud>/<region>/`. This directory
+contains `output.json`, the SSH keys and the logs.
+
+A recipe can use the outputs of a different node. For this, use this form of
+`<NODE_TYPE>`:
 
 ```text
 <input_node>[@<cloud>]:<cookbook>:<recipe>
 ```
 
-Outputs from the input node are exported as `TF_VAR_*` into `input-vars.sh`
-under the deployment run directory.
-
-State and keys land under
-`.workspace/run/<node_type>/<cloud>/[<region>/]` (`output.json`, SSH PEMs).
-
----
-
-## `vpnb reinit-node` / `vpnb destroy-node`
+### `show-nodes`
 
 ```bash
-vpnb reinit-node <NODE_TYPE> <CLOUD> [-r REGION]
-vpnb destroy-node <NODE_TYPE> <CLOUD> [-r REGION]
+vpnb show-nodes
 ```
 
-`reinit-node` refreshes Terraform init / backend wiring without apply or destroy.
-`destroy-node` (and each node destroyed by `destroy-all`) runs
-`terraform init -reconfigure` first so providers/backend are current after
-Docker↔native switches, then `terraform destroy`, and removes `output.json`.
+This command shows a table of the nodes. Select a node, and then select an action:
 
-| Option | Meaning |
-|--------|---------|
-| `-r/--region` | Required for aws / azure / google |
-| `-d/--debug` | Trace external commands |
+1. Update the node. This is the same as `deploy-node -u`.
+2. Download the VPN configuration. The node must be on.
+3. Connect to the node with SSH.
+4. Stop or start the node.
+5. Delete the node.
 
-Remote state storage is shared per cloud for the whole workspace and is **not**
-deleted by `destroy-node`. Use `vpnb destroy-all` to tear everything down and
-remove the state buckets.
+When you select a node, the command shows the administrator password. Make sure
+that no other person can see your screen.
 
-## `vpnb destroy-all`
+### `download-vpn-config`
 
 ```bash
-vpnb destroy-all [-y|--yes] [-d|--debug]
+vpnb download-vpn-config <NODE_TYPE> <CLOUD> -r <REGION> -u <USER> -p <PASSWORD>
 ```
 
-Destroys every deployed node in the workspace (each with `terraform init`
-then `destroy`), then deletes the per-region state bucket
-(`vpnb-<folder>-<region>`) for each configured cloud/region that had a
-deployment. State buckets are only removed after all nodes destroy
-successfully; if any node fails, buckets are left in place so the run can be
-retried.
+This command puts the client files in `configs/<node_name>/`.
 
-| Option | Meaning |
-|--------|---------|
-| `-y/--yes` | Skip the confirmation prompt |
-| `-d/--debug` | Trace external commands |
+A new node needs some minutes before it can supply the files. The command waits
+for a maximum of 10 minutes, and shows why it waits. Then it stops with an error.
+If the node does not accept the password, the command stops immediately.
 
-**Caution:** the s3/gcs bucket is shared by all node types for the same deployment name and region; `-x` removes the whole bucket.
+If the node uses OpenVPN and hides the traffic, the command also downloads the
+`client_tunnel` script.
 
----
-
-## `vpnb download-vpn-config`
-
-```bash
-vpnb download-vpn-config <NODE_TYPE> <CLOUD> \
-  -r <REGION> -u <USERNAME> -p <PASSWORD>
-```
-
-- Writes client files under `configs/<node_name>/` in the working directory.
-- Retries until the node HTTPS endpoint is reachable.
-- **WireGuard:** not downloaded here — use the MyCS client API.
-- If VPN masking is available (`yes` / `true`), also downloads executable
-  `client_tunnel` into the deployment run directory.
-
-On macOS, OpenVPN/IPsec profiles are opened with the system `open` command after
-download.
-
----
-
-## `vpnb start-tunnel`
+### `start-tunnel`
 
 ```bash
 vpnb start-tunnel <NODE_TYPE> <CLOUD> -r <REGION> -t <TUNNEL_TYPE>
 ```
 
-| Argument | Notes |
-|----------|--------|
-| `NODE_TYPE` | Required (needed to resolve the deployment workspace) |
-| `-t/--type` | One of the types below |
+Use this command if a network does not permit OpenVPN traffic. The node must have
+`TF_VAR_vpn_type=ovpn` and `TF_VAR_mask_vpn_traffic=yes`. Run
+`download-vpn-config` first.
 
-Tunnel types:
+The tunnel types are `udp_over_tcp`, `udp_over_icmp`, `udp_over_udp`,
+`udp_over_udp_with_fec` and `tcp_over_udp_with_fec`.
 
-- `udp_over_tcp`
-- `udp_over_icmp`
-- `udp_over_udp`
-- `udp_over_udp_with_fec`
-- `tcp_over_udp_with_fec`
+If the node is off, the command starts it.
 
-Requires a prior `download-vpn-config` that fetched `client_tunnel`. Starts the
-node if it is stopped, waits until running, then executes the tunnel script.
+### `reinit-node`
 
----
+```bash
+vpnb reinit-node <NODE_TYPE> <CLOUD> -r <REGION>
+```
 
-## `vpnb show-nodes`
+This command initializes Terraform again. It does not change the node.
 
-Interactive table of deployments discovered from `.workspace/run/**/output.json`.
+### `destroy-node`
 
-Columns include node type, cloud, region, address, status, and **Version**
-(`cb_node_version` from each node's `output.json`).
+```bash
+vpnb destroy-node <NODE_TYPE> <CLOUD> -r <REGION>
+```
 
-Select a node, then an action:
+This command destroys the node and its data volume. It keeps the state storage.
 
-1. Update (deploy with `-u`)
-2. Download VPN config (running + openvpn/ipsec only)
-3. SSH
-4. Stop / start
-5. Delete (destroy)
+> **Caution:** The command starts immediately. It does not ask for approval.
 
----
+### `destroy-all`
 
-## `vpnb doctor`
+```bash
+vpnb destroy-all [-y]
+```
 
-Prints soft diagnostics (always exits `0`) to help debug path / cookbook /
-state issues:
+This command destroys all nodes in the workspace. Then it deletes the state
+storage of each region that had a node. If it cannot destroy a node, it keeps the
+state storage. Then you can run the command again.
 
-- **Runtime mode** — Docker vs native (and notes when `/work` is a host mount)
-- **Bastion image pattern** — effective `TF_VAR_bastion_image_name` from the
-  process environment and `build-vars.sh`
-- Paths, `VPNB_COOKBOOK_PATH` / `VPNB_WORKSPACE_NAME`, control files, tools
-- Available cookbook node types and `.workspace/templates` link health
-  (`ok` / `broken` / `stale` / `missing`), with a hint to
-  `rm -rf .workspace/templates` when links are unusable
-- Derived state bucket / VPC names
-- Credential completeness per cloud
-- Soft probe of state buckets for deployed regions (`exists` / `missing` /
-  `error`) — never creates or deletes storage
-
-Use this after switching between native and Docker, or when deploy lists
-`(none)` for node types.
+> **Caution:** With `-y`, the command does not ask for approval.

@@ -1,125 +1,139 @@
 # Design
 
-Architecture and contracts for the vpn-node-builder CLI.
-
-## Runtime model
-
-| Audience | Runtime |
-|----------|---------|
-| End users | Docker image `novassist/vpn-node-builder`; host launcher (Homebrew / Windows zip); project cwd mounted at `/work` |
-| Developers | Native Python package (`pip install -e .`) in `apps/clients/vpn-node-builder` |
-
-One codebase serves both. Packaging differs; command behavior does not.
+This document tells how `vpnb` is made.
 
 ## Components
 
+```mermaid
+flowchart LR
+  L[Launcher vpnb] --> D[Docker image]
+  D --> C[Python CLI]
+  C --> R[Recipes<br/>cloud/cookbook]
+  R --> M[Modules<br/>cloud/modules]
+  M --> N[VPN node]
+  I[Node image] --> N
 ```
-vpnb (Typer)
-├── commands/     # init, deploy, destroy, show-*, vpn, tunnel, doctor
-├── core/         # paths, workspace, EULA, env, init stubs, process
-├── cloud/        # CLI credentials session, regions, nodes, power
-├── terraform/    # backend ensure, init / plan / apply / destroy / taint
-└── ui/           # Rich tables / prompts
+
+| Path in the repository | Function |
+|------------------------|----------|
+| `apps/clients/vpn-node-builder/scripts/vpnb-docker` | The launcher for macOS and Linux |
+| `apps/clients/vpn-node-builder/src` | The Python CLI |
+| `cloud/cookbook/recipes/<node_type>/<cloud>` | The Terraform recipes |
+| `cloud/modules` | The Terraform modules that the recipes use |
+| `libs/shared/app/golang` | The utility programs for local recipes |
+
+The Python CLI has these packages:
+
+| Package | Function |
+|---------|----------|
+| `commands` | One module for each command |
+| `core` | Paths, workspace, configuration files, license and VPN type rules |
+| `cloud` | Credentials, regions, node status and power control |
+| `terraform` | State storage and Terraform commands |
+| `ui` | Tables and error messages |
+
+## Recipes and modules are one release
+
+The Docker image contains the recipes and the modules from the same commit. The
+recipes use relative module paths:
+
+```hcl
+module "bootstrap" {
+  source = "../../../../modules/bootstrap/aws"
+}
 ```
 
-Outside this package:
+Thus, a release always deploys the modules that were tested with it. Do not
+replace these paths with a remote source.
 
-| Path | Role |
-|------|------|
-| `cloud/cookbook` | Terraform recipes (`sandbox`, `approuter`, …) |
-| `libs/shared/app/golang` | `system-env`, `vagrant-exec`, `vboxmanage-exec` for local recipes |
+Earlier releases got the modules from the `dev` branch on GitHub. If a workspace
+has such modules, `deploy-node` initializes Terraform again.
 
-## Path contracts
+| Item | Path in the Docker image |
+|------|--------------------------|
+| Recipes | `/usr/local/lib/vpn-node-builder/cloud/cookbook` |
+| Modules | `/usr/local/lib/vpn-node-builder/cloud/modules` |
+| Project directory | `/work` |
 
-| Location | Path |
-|----------|------|
-| Container work mount | `/work` |
-| In-repo cookbook | `<repo>/cloud/cookbook` |
-| Image cookbook (Phase 6) | `/usr/local/lib/vpn-node-builder/cloud/cookbook` |
-| Override | `VPNB_COOKBOOK_PATH` |
+## Workspace
 
-## Workspace layout
+`vpnb` looks for a `.workspace` directory in the current directory and in its
+parent directories. If it does not find one, it makes one in the current
+directory.
 
-`vpnb` walks up from the current directory looking for `.workspace`. If none is
-found, it creates `.workspace` in the cwd.
-
-```
-<working_dir>/
-├── cloud-creds.sh              # vpnb init
-├── build-vars.sh               # vpnb init
-├── configs/<node_name>/        # VPN downloads
+```text
+<project directory>/
+├── cloud-creds.sh
+├── build-vars.sh
+├── configs/<node_name>/              VPN client files
 └── .workspace/
-    ├── run/
-    │   ├── eula_accepted
-    │   └── <node_type>/<cloud>/[<region>/]
-    │       ├── output.json
-    │       ├── *.pem
-    │       ├── client_tunnel   # optional
-    │       └── .terraform/
-    └── templates/              # symlinks → cookbook recipes/<node_type>
+    ├── templates/                    Links to the recipes
+    └── run/
+        ├── eula_accepted
+        └── <node_type>/<cloud>/<region>/
+            ├── output.json           Terraform outputs
+            ├── *.pem                 SSH keys
+            ├── client_tunnel         Only for OpenVPN with traffic masking
+            ├── plan.log, apply.log
+            └── .terraform/
 ```
 
-## Module map
+## Names and state storage
 
-| Module | Responsibility |
-|--------|----------------|
-| `core/paths.py` | Repo / cookbook / utils resolution |
-| `core/workspace.py` | `.workspace`, template links, recipe validation |
-| `core/eula.py` | EULA gate (`https://novassist.ai/legal/`) |
-| `core/environment.py` | Soft/hard tool checks; bash-source control files |
-| `core/debug.py` | `-d/--debug` trace (`+ cmd`) for subprocesses |
-| `core/usage.py` | Usage banners printed before unknown NODE_TYPE/CLOUD errors |
-| `core/credentials.py` | Required env vars per cloud |
-| `core/init_files.py` | Stub file contents for `vpnb init` |
-| `cloud/` | Provider session, regions, inventory, start/stop |
-| `terraform/` | Backend + lifecycle; tee plan/apply/destroy to logs with composable console filters |
+`vpnb` keeps the Terraform state in the cloud. Each region has its own storage.
+Nodes of different types in one region use the same storage.
 
-## Cloud targets
+| Item | Name |
+|------|------|
+| Node | `<workspace>-<cloud>-<region>` |
+| S3 or Google bucket | `vpnb-<workspace>-<region>` |
+| Azure storage account | `vpnb<workspace><region>`, with a maximum of 24 characters |
+| State key | `<node_type>` |
 
-| Cloud id | Regions | Notes |
-|----------|---------|--------|
-| `aws`, `azure`, `google` | yes | Public IaaS; remote Terraform state |
-| `vagrant-vbox` | no | Local VM via Vagrant → VirtualBox |
-| `docker` | no | Local/container recipe path |
+`vpnb` makes the node name. It ignores a `TF_VAR_name` value in `build-vars.sh`.
 
-## Terraform layout
+For `vagrant-vbox` and `docker`, the state is in the workspace.
 
-- Recipe templates: `cloud/cookbook/recipes/<node_type>/<cloud>/`
-- Invoked with `terraform -chdir=<template_dir>`
-- Per-deployment `TF_DATA_DIR=<run_dir>/.terraform`
-- Backends: `s3`, `azurerm`, `gcs`, or `local` (from recipe `cloud.tf`)
+> **Known problem:** Two Azure regions can get the same storage account name,
+> because `vpnb` cuts names that are too long. This will be corrected before the
+> Azure deployment tests.
 
-## Validation policy
+## VPN types
 
-| Entry point | Behavior |
-|-------------|----------|
-| `vpnb doctor` | Soft: report missing tools/files, still exit success |
-| Deploy / destroy / regions / VPN / … | Hard: EULA + tools + control files + recipe validation |
+The recipes accept `wg`, `ovpn` and `ipsec`. If a recipe gets a different value,
+it deploys IPsec. If it gets no value, it deploys WireGuard.
 
-## EULA
+`vpnb` does not permit this. `core/vpn_type.py` accepts only `ipsec` and `ovpn`,
+and uses `ipsec` when there is no value. `vpnb` does this check before it starts
+Terraform. The check does not apply to `destroy-node`. Thus, you can always
+destroy a node.
 
-Interactive acceptance once per workspace. Skip only with `VPNB_SKIP_EULA=1`
-(tests/CI).
+WireGuard stays in the recipes and in the node image for other MyCS clients.
 
-## Bastion image (`TF_VAR_bastion_image_name` + publisher locators)
+## Checks
 
-Sandbox public-cloud recipes require `var.bastion_image_name` (common input; no
-default) plus a cloud-specific publisher locator (no Terraform default):
+| Command | Check |
+|---------|-------|
+| `init`, `doctor` | They show problems but do not stop |
+| Other commands | They stop if the license, a tool, a file or an argument is not correct |
 
-| Cloud | Variable | Meaning |
-|-------|----------|---------|
-| AWS | `bastion_image_owner` | AMI owner account ID |
-| Google | `bastion_image_bucket_prefix` | GCS bucket prefix (`${prefix}_${region}/…`) |
-| Azure | `bastion_image_storage_account_prefix`, `bastion_image_container` | VHD blob location |
-| OpenStack/OVH | *(none)* | Glance match by image name/regex only |
+## Releases
 
-| Source | Value |
-|--------|--------|
-| Docker image build (dev) | Latest `mycs-node-image_X.Y.Z-devN` + dev publisher locators |
-| Docker image build (prod) | Latest `mycs-node-image_X.Y.Z` + prod publisher locators |
-| Native dev | Set in `build-vars.sh` or export before `vpnb deploy-node` |
+The two workflows build the CLI:
 
-Naming uses `mycs-node-image_*` only — no `appbricks-*` AMI lookups.
+| Workflow | Branch | Docker tags | Git tag |
+|----------|--------|-------------|---------|
+| `build-vpn-node-builder-dev.yml` | `dev` | `:dev`, `:X.Y.Z-devN` | `vpnb_X.Y.Z-devN` |
+| `build-vpn-node-builder-prod.yml` | `main` | `:latest`, `:X.Y.Z` | `vpnb_X.Y.Z` |
 
-`vagrant-vbox` maps `mycs-node-image_<version>` → Vagrant box
-`mycloudspace/mycs-node-image` at version `<version>` (e.g. `dev`, `1.2.3`).
+- A change to the CLI, the recipes, the modules or the utility programs starts
+  the workflow.
+- A pull request to `dev` builds the image and does a short test. It does not
+  publish the image.
+- A new node image also starts the workflow. The workflow puts the name of the
+  node image in the Docker image.
+- The production workflow also updates the Homebrew formula in
+  [`novassist-ai/homebrew-tap`](https://github.com/novassist-ai/homebrew-tap).
+  For this, the `HOMEBREW_TAP_TOKEN` secret is necessary.
+
+To make a production release, merge `dev` into `main`.

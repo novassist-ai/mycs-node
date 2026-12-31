@@ -1,62 +1,55 @@
-# Node Builder CLI (`vpnb`)
+# VPN node builder CLI (`vpnb`)
 
-Deploy and manage MyCS VPN node environments from Terraform cookbooks in
+`vpnb` deploys and manages MyCS VPN nodes. It uses the Terraform recipes in
 [`cloud/cookbook`](../../../cloud/cookbook).
 
-## Overview
+With `vpnb`, you can:
 
-`vpnb` initializes a project workspace, deploys and destroys node recipes across
-cloud providers (and local `vagrant-vbox` / `docker` targets), and helps with
-VPN client config and optional traffic-masking tunnels.
+- Make a project directory with the necessary configuration files.
+- Deploy, update, stop, start and destroy VPN nodes.
+- Download the VPN client configuration.
+- Start a tunnel that hides the VPN traffic.
 
-| Audience | How you run `vpnb` |
-|----------|------------------|
-| **End users** | Thin host launcher → Docker image `novassist/vpn-node-builder` (cwd → `/work`) |
-| **Developers** | Native Python 3.12+ virtualenv in this folder |
+## How `vpnb` runs
 
-**Packaging (Phase 6):** `Dockerfile`, host launchers (`scripts/vpnb-docker` as `vpnb` /
-`vpnb-dev`, Windows `vpnb*.cmd` / `vpnb*.ps1`), `build-docker.sh`, Homebrew formula
-`vpn-node-builder` (`vpnb` → GHCR `:latest`, `vpnb-dev` → `:dev`). CI workflows
-`build-vpn-node-builder-dev.yml` / `build-vpn-node-builder-prod.yml` (git tags `vpnb_*`;
-GHCR tags unprefixed `:dev` / `:latest` / `:X.Y.Z[-devN]`). Homebrew:
-`brew install novassist-ai/tap/vpn-node-builder` (stable launcher from `vpnb_*` tag).
+| User | How `vpnb` runs |
+|------|-----------------|
+| End user | A launcher on the computer starts the Docker image `ghcr.io/novassist-ai/vpn-node-builder`. The project directory is mounted at `/work`. |
+| Developer | A Python 3.12 virtual environment in this directory. |
+
+The commands are the same in the two modes.
+
+## Status of the cloud targets
+
+| Target | Status |
+|--------|--------|
+| AWS | Tested. Use this target. |
+| Google, Azure | The recipes agree with the AWS recipe, but they are not tested. The CI does not make node images for these clouds. |
+| `vagrant-vbox` | Not tested. |
 
 ## Documentation
 
-| Doc | Contents |
-|-----|----------|
-| [Usage](docs/usage.md) | Typical workflow and command reference |
-| [Installation](docs/installation.md) | End-user install (Homebrew / Windows zip / Docker) |
-| [Development](docs/development.md) | Native setup on macOS, Linux, and Windows |
-| [Design](docs/design.md) | Runtime model, layout, cloud targets, paths |
-| [Troubleshooting](docs/troubleshooting.md) | Common failures and fixes |
+| Document | Contents |
+|----------|----------|
+| [Installation](docs/installation.md) | How to install the CLI with Homebrew, on Windows, or with Docker |
+| [Usage](docs/usage.md) | The usual procedure and all commands |
+| [Troubleshooting](docs/troubleshooting.md) | Problems and their solutions |
+| [Development](docs/development.md) | How to change, test and build the CLI |
+| [Design](docs/design.md) | Structure, paths, state storage and releases |
 
-## Quick start (developers)
-
-```bash
-cd apps/clients/vpn-node-builder
-python3.12 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-vpnb --help
-pytest
-```
-
-Platform-specific prerequisites and Go util builds:
-[Development](docs/development.md).
-
-Minimal first run in a project directory:
+## Quick start
 
 ```bash
-mkdir -p ~/mycs-nodes && cd ~/mycs-nodes
-export VPNB_COOKBOOK_PATH=/path/to/mycs-node/cloud/cookbook   # if not inside the repo
+brew install novassist-ai/tap/vpn-node-builder
+
+mkdir my-nodes && cd my-nodes
 vpnb init
-# edit cloud-creds.sh and build-vars.sh
+# Edit cloud-creds.sh and build-vars.sh.
 vpnb doctor
-vpnb show-regions aws
-vpnb deploy-node sandbox aws -r us-east-1 -s    # plan only
+vpnb deploy-node sandbox aws -r us-east-1 -s    # Show the plan only
+vpnb deploy-node sandbox aws -r us-east-1       # Deploy
 ```
 
 ## License
 
-Same as the `mycs-node` repository (GPL-3.0).
+The license is the same as for the `mycs-node` repository (GPL-3.0).

@@ -1,158 +1,105 @@
 # Troubleshooting
 
-Quick fixes for common `vpnb` issues. For command semantics see [Usage](usage.md).
+Always run `vpnb doctor` first. It shows most configuration problems. To see the
+commands that `vpnb` runs, add `-d` to the command.
 
----
+## Configuration
 
-## Development install
+### `cloud-creds.sh` or `build-vars.sh` is missing
 
-### `vpnb: command not found`
+Go to the project directory. If the files do not exist, run `vpnb init`.
 
-1. Activate the virtualenv (`.venv`).
-2. Reinstall editable: `pip install -e ".[dev]"`.
-3. Fallback: `python -m vpn_node_builder.cli --help`.
+### The credentials are not correct
 
-### Cookbook / recipes not found
+- Use the variable names from the `cloud-creds.sh` file. For AWS, these are
+  `AWS_ACCESS_KEY` and `AWS_SECRET_KEY`.
+- With Docker, the container can see only the project directory. Put the Google
+  key file in that directory, and set `GOOGLE_CREDENTIALS` to
+  `/work/<file name>`.
 
-- Prefer working inside the `mycs-node` checkout, **or** set:
+### The license question shows again
 
-  ```bash
-  export VPNB_COOKBOOK_PATH=/path/to/mycs-node/cloud/cookbook
-  ```
+Type `yes`. `vpnb` does not accept `y`. The file
+`.workspace/run/eula_accepted` keeps your answer.
 
-- Confirm with `vpnb doctor` (cookbook / recipes / template paths).
-- If `.workspace/templates` was created before the cookbook was available, remove
-  it and re-run `vpnb init` or `vpnb doctor` so links can be created.
+### The workspace name is `work`
 
-### Tests fail to import `vpn_node_builder`
+The Docker container did not get the name of your directory. Use the launcher, or
+set `VPNB_WORKSPACE_NAME`.
 
-```bash
-pip install -e ".[dev]"
-# or
-PYTHONPATH=src pytest
-```
+### No node types or cloud targets show
 
----
+The template links are not correct. This occurs when you change between Docker and
+a native installation.
 
-## EULA
+1. Delete the links: `rm -rf .workspace/templates`
+2. Run `vpnb doctor`. It makes the links again.
 
-### Prompted every time / cannot proceed
+## Deployment
 
-- Acceptance file: `.workspace/run/eula_accepted` (under the working directory).
-- You must type exactly `yes` (not `y`).
-- Terms: https://novassist.ai/legal/
-- Tests/CI only: `VPNB_SKIP_EULA=1`
+### `vpnb does not support WireGuard deployments`
 
----
+Set `TF_VAR_vpn_type` to `ipsec` or `ovpn` in `build-vars.sh`.
 
-## Credentials and tools
+### `'openvpn' is not a correct value for TF_VAR_vpn_type`
 
-### Missing `cloud-creds.sh` / `build-vars.sh`
+- To deploy an OpenVPN node, use `ovpn`.
+- To keep a node that an earlier release deployed with `openvpn`, use `ipsec`.
+  Earlier releases deployed IPsec for this value.
 
-```bash
-vpnb init
-```
+### Terraform tells you that a module is not installed or that its source changed
 
-Then set the credentials for the clouds you use (the deployment name is derived
-from the project directory name, so `TF_VAR_name` is not set here).
-Files must live in the **current working directory** (mounted as `/work` in
-Docker for end users).
+Run the deployment again with `-i`.
 
-### Missing `aws` / `az` / `gcloud` / `terraform` / `jq`
+### `vpnb` cannot make the state storage
 
-- `vpnb doctor` lists what is missing and install URLs.
-- Native development: install tools on the host.
-- End-user Docker image (Phase 6): tools are bundled — ensure the launcher is
-  used, not a bare host Python without those CLIs.
+- Make sure that the credentials can make an S3 bucket, a Google bucket or an
+  Azure storage account.
+- If AWS shows `OperationAborted`, the bucket was deleted a short time before.
+  Wait some minutes, and then try again.
 
-### Cloud credential errors on deploy
+### Azure: two regions use the same storage account
 
-- Variable names match the stubs (`AWS_ACCESS_KEY` / `AWS_SECRET_KEY`, not only
-  `AWS_ACCESS_KEY_ID` — `vpnb` maps them for the AWS CLI).
-- Azure needs `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`.
-- Google needs `GOOGLE_CREDENTIALS` (key file path) and `GOOGLE_PROJECT`.
+This is a known problem. An Azure storage account name has a maximum of 24
+characters, and `vpnb` cuts longer names. With a long workspace name, two regions
+can get the same name. Use a short workspace name.
 
----
+### Local recipes: a utility program is missing
 
-## Deploy / Terraform
-
-### Region required
-
-Public clouds need `-r/--region`. List options:
-
-```bash
-vpnb show-regions aws
-```
-
-### Backend / state bucket failures
-
-- State storage is per cloud **and region**: bucket `vpnb-<folder>-<region>`
-  (S3/GCS) or storage account `vpnb<folder><region>` (Azure), where `<folder>`
-  is the workspace name. State keys are `<node_type>`.
-- The workspace name comes from `VPNB_WORKSPACE_NAME` if set, else the project
-  directory name. Under Docker the launcher sets `VPNB_WORKSPACE_NAME` to the
-  host folder name (the mount is always `/work`, so the container directory name
-  cannot be used). If bucket names look wrong (e.g. `vpnb-work-...`), check
-  `vpnb doctor` → "workspace name" and set `VPNB_WORKSPACE_NAME` explicitly.
-- If create-bucket fails with a “conflicting conditional operation” /
-  `OperationAborted` message, the bucket was usually deleted recently and the
-  name is not reusable yet — wait a few minutes and retry.
-- Use `-d/--debug` to print labeled process steps (`>> …`) and command traces
-  (`+ …`), plus raw CLI output on failures.
-- Credentials must allow creating the state bucket (S3), storage account
-  (Azure), or GCS bucket.
-- Local targets (`vagrant-vbox`, `docker`) use the `local` backend;
-  `deploy-node` sets `TF_VAR_cb_local_state_path` under the run directory.
-
-### Go util symlinks broken (`vagrant-vbox` / approuter docker)
-
-From the repo root:
+This applies to `vagrant-vbox` and `docker`. From the repository root, run:
 
 ```bash
 ./apps/clients/vpn-node-builder/scripts/build-utils.sh :dev:clean-all:
 ```
 
-Confirm `.build/bin` exists and recipe symlinks resolve to it.
+## VPN
 
-### Plan-only check
+### `The node did not accept the password`
 
-```bash
-vpnb deploy-node sandbox aws -r us-east-1 -s
-```
+Use a user name and a password that were in `TF_VAR_vpn_users` when you deployed
+the node. The node makes the VPN users only at its first start. Thus, a later
+change to `TF_VAR_vpn_users` does not change the users of the node.
 
----
+### The download did not complete in 10 minutes
 
-## VPN and tunnels
+The error shows the last cause. Do these steps:
 
-### WireGuard config not downloaded
+1. Run `vpnb show-nodes`. Make sure that the node is on.
+2. If the cause is `HTTP 404`, make sure that the user name is correct.
+3. If the node is new, run the command again. The first start can be slow.
+4. If the problem continues, connect to the node with SSH. Read
+   `/var/log/init_instance.log`.
 
-Expected — WireGuard is configured via the MyCS client API, not
-`download-vpn-config`.
+### The download shows a certificate error
 
-### `download-vpn-config` waits forever
+This can occur when `TF_VAR_certify_bastion` is `true`. Make sure that your DNS
+zone is correct and that the node name resolves to the node address.
 
-The node HTTPS API may still be starting, or credentials / host / port are
-wrong. Check `output.json` for FQDN / public IP / `api_port`, and that the
-instance is `running` (`vpnb show-nodes`).
+### `The client tunnel script has not been retrieved`
 
-### `start-tunnel` fails: no `client_tunnel`
+The node must use OpenVPN and hide the traffic. Run `download-vpn-config`, and
+then run `start-tunnel` again.
 
-Run `vpnb download-vpn-config …` first for a node that advertises VPN masking
-(`cb_vpn_masking_available` = `yes` or `true`).
+### A WireGuard node does not supply a configuration
 
-### `start-tunnel` usage
-
-```bash
-vpnb start-tunnel <NODE_TYPE> <CLOUD> -r <REGION> -t udp_over_tcp
-```
-
-Both node type and cloud are required so the deployment directory can be
-resolved.
-
----
-
-## Still stuck?
-
-1. `vpnb doctor`
-2. Confirm working directory and `.workspace/run/…` layout ([Design](design.md))
-3. Re-run with a clean plan (`-s`) before apply
+`vpnb` cannot get the configuration of a WireGuard node. Use the MyCS client.

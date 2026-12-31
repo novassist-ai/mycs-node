@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the novassist/vpn-node-builder Docker image from the repository root.
+# Build the vpn-node-builder Docker image from the repository root.
 #
 # Usage:
 #   ./apps/clients/vpn-node-builder/scripts/build-docker.sh [--clean|-c] [tag] [env] [version]
