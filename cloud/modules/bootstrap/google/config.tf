@@ -1,13 +1,8 @@
 #
 # Inceptor bastion common config module
-# 
-# When debugging replace source github path 
 #
-# - "github.com/novassist-ai/mycs-node.git//cloud/modules/bastion-config?ref=dev"
-#
-# with relative path filesystem path.
-#
-# - "../../../modules/bastion-config"
+# This is a relative path. Thus, all modules and recipes come from the
+# same release. Do not replace it with a remote source.
 #
 
 module "config" {
@@ -73,7 +68,7 @@ module "config" {
       : [ 
           join("|", 
             tolist([
-              "", // AWS will assign static IP via DHCP
+              "", // GCP will assign static IP via DHCP
               google_compute_subnetwork.dmz.ip_cidr_range,
               "0.0.0.0/0"
             ]),
@@ -111,8 +106,18 @@ module "config" {
   smtp_relay_port    = var.smtp_relay_port
   smtp_relay_api_key = var.smtp_relay_api_key
 
+  vpn_gateway_enabled  = var.vpn_gateway_enabled
+  vpn_gateway_protocol = var.vpn_gateway_protocol
+  vpn_gateway_nat      = var.vpn_gateway_nat
+
+  vpn_gateway_peer_export_path   = var.vpn_gateway_peer_export_path
   vpn_gateway_peer_config_paths  = var.vpn_gateway_peer_config_paths
   vpn_gateway_peer_file_contents = var.vpn_gateway_peer_file_contents
+  bastion_admin_subnet_cidr = (
+    var.configure_admin_network
+    ? google_compute_subnetwork.admin[0].ip_cidr_range
+    : google_compute_subnetwork.dmz.ip_cidr_range
+  )
 }
 
 locals {

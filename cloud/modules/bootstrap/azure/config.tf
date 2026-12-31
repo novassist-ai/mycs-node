@@ -1,13 +1,8 @@
 #
 # Inceptor bastion common config module
-# 
-# When debugging replace source github path 
 #
-# - "github.com/novassist-ai/mycs-node.git//cloud/modules/bastion-config?ref=dev"
-#
-# with relative path filesystem path.
-#
-# - "../../../modules/bastion-config"
+# This is a relative path. Thus, all modules and recipes come from the
+# same release. Do not replace it with a remote source.
 #
 
 module "config" {
@@ -40,7 +35,7 @@ module "config" {
   bastion_use_fqdn  = var.bastion_use_fqdn
   bastion_public_ip = local.bastion_public_ip
 
-  certify_bastion   = var.certify_bastion
+  certify_bastion = var.attach_dns_zone && var.certify_bastion
 
   bastion_dns = var.bastion_dns
 
@@ -107,8 +102,18 @@ module "config" {
   smtp_relay_port    = var.smtp_relay_port
   smtp_relay_api_key = var.smtp_relay_api_key
 
+  vpn_gateway_enabled  = var.vpn_gateway_enabled
+  vpn_gateway_protocol = var.vpn_gateway_protocol
+  vpn_gateway_nat      = var.vpn_gateway_nat
+
+  vpn_gateway_peer_export_path   = var.vpn_gateway_peer_export_path
   vpn_gateway_peer_config_paths  = var.vpn_gateway_peer_config_paths
   vpn_gateway_peer_file_contents = var.vpn_gateway_peer_file_contents
+  bastion_admin_subnet_cidr = (
+    var.configure_admin_network
+    ? azurerm_subnet.admin[0].address_prefixes[0]
+    : azurerm_subnet.dmz.address_prefixes[0]
+  )
 }
 
 locals {

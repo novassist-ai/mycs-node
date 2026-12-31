@@ -51,7 +51,9 @@ RUN bash apps/clients/vpn-node-builder/scripts/build-utils.sh :dev:clean-all: \
     && mkdir -p /usr/local/lib/vpn-node-builder/.build \
     && cp -a .build/bin /usr/local/lib/vpn-node-builder/.build/
 
+# The recipes use relative module paths. Keep cookbook and modules together.
 COPY cloud/cookbook /usr/local/lib/vpn-node-builder/cloud/cookbook
+COPY cloud/modules /usr/local/lib/vpn-node-builder/cloud/modules
 COPY apps/clients/vpn-node-builder /tmp/vpn-node-builder
 RUN pip install --no-cache-dir /tmp/vpn-node-builder \
     && rm -rf /tmp/vpn-node-builder

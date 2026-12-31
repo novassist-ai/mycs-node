@@ -3,7 +3,7 @@
 #
 
 module "bootstrap" {
-  source = "github.com/novassist-ai/mycs-node.git//cloud/modules/bootstrap/google?ref=dev"
+  source = "../../../../modules/bootstrap/google"
 
   #
   # Company information used in certificate creation
@@ -48,7 +48,7 @@ module "bootstrap" {
   vpc_internal_dns_zones = ["mycs", local.space_internal_domain]
 
   # VPN
-  vpn_users = split(",", var.vpn_users)
+  vpn_users = split(",", local.vpn_users)
 
   vpn_type               = local.vpn_type
   vpn_idle_action        = var.idle_action

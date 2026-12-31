@@ -59,6 +59,16 @@ output "vpc_dns_public_zone_name" {
   value = var.attach_dns_zone ? azurerm_dns_zone.vpc-public.0.name : ""
 }
 
+# Azure deployments do not have a private DNS zone. These outputs keep
+# the same interface as the AWS module.
+output "vpc_dns_private_zone_id" {
+  value = ""
+}
+
+output "vpc_dns_private_zone_name" {
+  value = ""
+}
+
 #
 # Bastion resource attributes
 #
@@ -78,16 +88,14 @@ output "bastion_admin_ip" {
 output "bastion_fqdn" {
   value = (var.attach_dns_zone
     ? substr(azurerm_dns_a_record.vpc-public.0.fqdn, 0, length(azurerm_dns_a_record.vpc-public.0.fqdn)-1)
-    : var.bastion_use_fqdn
-      ? "${replace(azurerm_linux_virtual_machine.bastion.public_ip_address, ".", "-")}.mycs.appbricks.org"
-      : ""
+    : azurerm_public_ip.bastion-public.fqdn
   )
 }
 
 output "bastion_admin_fqdn" {
   value = (
     length(var.bastion_host_name) > 0 && !var.bastion_allow_public_ssh 
-      ? substr(azurerm_dns_a_record.vpc-admin.0.fqdn, 0, length(azurerm_dns_a_record.vpc-admin.0.fqdn)-1)
+      ? join(".", tolist([var.bastion_host_name, var.vpc_dns_zone]))
       : "N/A"
   )
 }

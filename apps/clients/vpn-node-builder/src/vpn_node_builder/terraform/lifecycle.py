@@ -38,6 +38,23 @@ _DEFAULT_DATA_RESOURCES: dict[str, list[str]] = {
 }
 
 
+def has_remote_modules(tf_dir: Path) -> bool:
+    """Return True when ``tf_dir`` holds modules from a remote source.
+
+    Earlier releases got the modules from GitHub. The recipes now use the
+    modules in the CLI release, and Terraform must initialize again for that.
+    """
+    manifest = tf_dir / "modules" / "modules.json"
+    try:
+        modules = json.loads(manifest.read_text(encoding="utf-8")).get("Modules") or []
+    except (OSError, ValueError):
+        return False
+    return any(
+        source and not source.startswith(("./", "../"))
+        for source in (module.get("Source") for module in modules)
+    )
+
+
 def terraform_init(
     *,
     node_type: str,

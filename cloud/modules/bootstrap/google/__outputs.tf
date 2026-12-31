@@ -63,6 +63,16 @@ output "vpc_dns_public_zone_name" {
   value = var.attach_dns_zone ? google_dns_managed_zone.vpc.0.dns_name : ""
 }
 
+# Google deployments do not have a private DNS zone. These outputs keep
+# the same interface as the AWS module.
+output "vpc_dns_private_zone_id" {
+  value = ""
+}
+
+output "vpc_dns_private_zone_name" {
+  value = ""
+}
+
 #
 # Bastion resource attributes
 #
@@ -81,7 +91,7 @@ output "bastion_admin_ip" {
 
 output "bastion_fqdn" {
   value = (var.attach_dns_zone
-    ? google_dns_record_set.vpc-public.0.name
+    ? trimsuffix(google_dns_record_set.vpc-public.0.name, ".")
     : var.bastion_use_fqdn
       ? "${replace(google_compute_instance.bastion.network_interface.0.access_config.0.nat_ip, ".", "-")}.mycs.appbricks.org"
       : ""
@@ -91,7 +101,7 @@ output "bastion_fqdn" {
 output "bastion_admin_fqdn" {
   value = (
     length(var.bastion_host_name) > 0 && !var.bastion_allow_public_ssh 
-      ? google_dns_record_set.vpc-admin.0.name 
+      ? join(".", tolist([var.bastion_host_name, var.vpc_dns_zone]))
       : "N/A"
   )
 }

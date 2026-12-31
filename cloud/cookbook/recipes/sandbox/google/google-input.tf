@@ -31,7 +31,7 @@ variable "provider_type" {
 #
 variable "google_dns_zone" {
   description = "The DNS Zone to use when naming VPN node's DNS name."
-  default = "local"
+  default = "mycs"
 }
 
 # The GCP Managed DNS zone name to register the DNS zone in
@@ -49,7 +49,7 @@ variable "google_dns_managed_zone_name" {
 #
 # @order: 200
 # @accepted_values: n1-standard-1,n1-standard-2,n2-standard-2,n1-standard-4,n2-standard-4
-# @accepted_values_message: Not a valid AWS general purpose instance type
+# @accepted_values_message: Not a valid Google general purpose instance type
 # @tags: recipe,target-undeployed,target-deployed
 #
 variable "bastion_instance_type" {
@@ -117,5 +117,5 @@ variable "bastion_admin_ssh_port" {
 locals {
   public_cloud_provider = "Google Cloud Platform"
 
-  configure_dns = var.attach_dns_zone ? length(var.google_dns_managed_zone_name) > 0 && length(var.google_dns_zone) > 0 : false
+  configure_dns = var.attach_dns_zone ? length(var.google_dns_zone) > 0 : false
 }
