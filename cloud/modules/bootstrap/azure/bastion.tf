@@ -39,8 +39,7 @@ resource "azurerm_linux_virtual_machine" "bastion" {
 }
 
 #
-# Attached disk for saving persistant data. This disk needs to be
-# large enough for any installation packages concourse downloads.
+# Attached disk for saving persistent data.
 #
 
 resource "azurerm_managed_disk" "bastion-data" {
@@ -344,7 +343,7 @@ resource "azurerm_network_security_rule" "bastion-vpntunnel" {
 }
 
 resource "azurerm_network_security_rule" "bastion-derp-stun" {
-  count = length(var.derp_stun_port) > 0 == 0 ? 0 : 1
+  count = length(var.derp_stun_port) == 0 ? 0 : 1
 
   name = "${var.vpc_name}-bastion-derp-stun"
 
