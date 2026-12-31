@@ -103,7 +103,8 @@ def test_run_cmd_tee_error_contains_only_filtered_lines(tmp_path, capsys) -> Non
     from vpn_node_builder.terraform.filters import HideRandomStringFilter
 
     log_path = tmp_path / "apply.log"
-    script = 'echo "random_string.a: Creating... [id=SECRET]"; echo failed; exit 1'
+    # The error message contains the command. Thus, the command has a divided value.
+    script = 'echo "random_string.a: Creating... [id=SEC""RET]"; echo failed; exit 1'
     with pytest.raises(VpnNodeBuilderError) as error:
         run_cmd_tee(
             ["sh", "-c", script], log_path=log_path, console_filter=HideRandomStringFilter()
