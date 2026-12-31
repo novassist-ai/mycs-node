@@ -8,7 +8,7 @@ image. See [Installation](installation.md).
 | Tool | When it is necessary |
 |------|----------------------|
 | Python 3.12 or later | Always |
-| Terraform 1.5.7, `jq`, `aws`, `az`, `gcloud` | To deploy a node |
+| Terraform, `jq`, `aws`, `az`, `gcloud` | To deploy a node |
 | Docker | To build the Docker image |
 | Go 1.20 or later | To build the utility programs for local recipes |
 | Vagrant and VirtualBox | For `vagrant-vbox` recipes |
@@ -46,6 +46,7 @@ The tests also examine the recipes. They make sure that:
 
 - Each recipe uses a relative module path.
 - Each recipe gives the module only the inputs that the module has.
+- Each provider of a recipe has a version in `versions.json`.
 
 To validate a recipe with Terraform, run:
 
@@ -54,6 +55,38 @@ cd cloud/cookbook/recipes/sandbox/aws
 terraform init -backend=false
 terraform validate
 ```
+
+## Change the Terraform versions
+
+[`cloud/cookbook/versions.json`](../../../../cloud/cookbook/versions.json) contains
+the version of Terraform and of each provider. The image build uses this file. To
+change a version, do these steps:
+
+1. Change the version in `versions.json`.
+2. Build the Docker image.
+3. For a node that exists, look at the plan with `vpnb-dev deploy-node ... -s`.
+4. Commit the file. The next release contains the new version.
+
+To do a test without a change to the file, give the versions to the build. Use exact
+versions, with a space between them:
+
+```bash
+TERRAFORM_VERSIONS="terraform=1.5.7 aws=6.60.0" \
+  ./apps/clients/vpn-node-builder/scripts/build-docker.sh dev dev
+```
+
+If you run `vpnb` or Terraform without Docker, apply the versions to your checkout:
+
+```bash
+./apps/clients/vpn-node-builder/scripts/apply_terraform_versions.py cloud/cookbook
+```
+
+The script writes `versions_override.tf.json` in each recipe. Git ignores these files.
+Run the script again after each change to `versions.json`. If a recipe uses a new
+provider, first add the provider to `versions.json`.
+
+> **Caution:** A newer provider can change the Terraform state of a node. An older
+> `vpnb` release then possibly cannot read this state.
 
 ## Deploy a node with your changes
 

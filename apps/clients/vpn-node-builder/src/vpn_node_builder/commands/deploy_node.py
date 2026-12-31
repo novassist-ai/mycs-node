@@ -23,6 +23,7 @@ from vpn_node_builder.core.workspace import (
     deployment_folder,
 )
 from vpn_node_builder.terraform.lifecycle import (
+    has_other_providers,
     has_remote_modules,
     terraform_apply,
     terraform_init,
@@ -230,7 +231,12 @@ def deploy_node(
                 session=ctx.session,
                 environ=env,
             )
-        elif init or not tf_dir.exists() or has_remote_modules(tf_dir):
+        elif (
+            init
+            or not tf_dir.exists()
+            or has_remote_modules(tf_dir)
+            or has_other_providers(validated.template_dir, tf_dir)
+        ):
             terraform_init(
                 node_type=validated.node_type,
                 cloud=cloud,

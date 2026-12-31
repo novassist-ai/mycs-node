@@ -38,6 +38,9 @@ _DEFAULT_DATA_RESOURCES: dict[str, list[str]] = {
 }
 
 
+_LOCK_RE = re.compile(r'^provider "([^"]+)" \{\s*version\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
 def has_remote_modules(tf_dir: Path) -> bool:
     """Return True when ``tf_dir`` holds modules from a remote source.
 
@@ -52,6 +55,22 @@ def has_remote_modules(tf_dir: Path) -> bool:
     return any(
         source and not source.startswith(("./", "../"))
         for source in (module.get("Source") for module in modules)
+    )
+
+
+def has_other_providers(template_dir: Path, tf_dir: Path) -> bool:
+    """Return True when ``tf_dir`` does not hold the locked provider versions.
+
+    Each CLI release has a lock file for each recipe. After an update of the CLI,
+    the providers in the workspace can be different from the lock file.
+    """
+    try:
+        lock = (template_dir / ".terraform.lock.hcl").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return any(
+        not (tf_dir / "providers" / address / version).is_dir()
+        for address, version in _LOCK_RE.findall(lock)
     )
 
 

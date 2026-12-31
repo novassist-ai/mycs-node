@@ -40,7 +40,11 @@ ln -sf "${CLOUDSDK_INSTALL_DIR}/google-cloud-sdk/bin/gsutil" /usr/local/bin/gsut
 pip install --no-cache-dir azure-cli
 
 # Terraform
-terraform_version=1.5.7
+cookbook_root=/usr/local/lib/vpn-node-builder/cloud/cookbook
+# TERRAFORM_VERSIONS is a list of NAME=VERSION with spaces between them.
+read -ra version_overrides <<< "${TERRAFORM_VERSIONS:-}"
+terraform_version=$(python3 /tmp/apply_terraform_versions.py "${cookbook_root}" \
+  ${version_overrides[@]+"${version_overrides[@]}"})
 curl -fsSL "https://releases.hashicorp.com/terraform/${terraform_version}/terraform_${terraform_version}_linux_${tf_arch}.zip" \
   -o /tmp/terraform.zip
 unzip -q /tmp/terraform.zip -d /usr/local/bin
@@ -63,8 +67,8 @@ git clone --depth 1 https://github.com/kongkx/kcptun-archive.git /tmp/kcptun
 )
 
 # Provider lock files for embedded recipes (no backend)
-cookbook_root=/usr/local/lib/vpn-node-builder/cloud/cookbook/recipes
-for rd in "${cookbook_root}"/*/*/; do
+recipes_root="${cookbook_root}/recipes"
+for rd in "${recipes_root}"/*/*/; do
   [[ -d "${rd}" ]] || continue
   terraform -chdir="${rd}" init -backend=false -input=false
   rm -rf "${rd}/.terraform"
@@ -72,8 +76,8 @@ done
 
 # Link Go utils next to local recipes that expect path.module binaries
 for recipe in \
-  "${cookbook_root}/sandbox/vagrant-vbox" \
-  "${cookbook_root}/approuter/docker"; do
+  "${recipes_root}/sandbox/vagrant-vbox" \
+  "${recipes_root}/approuter/docker"; do
   [[ -d "${recipe}" ]] || continue
   for bin in system-env vagrant-exec vboxmanage-exec; do
     target="${recipe}/${bin}"

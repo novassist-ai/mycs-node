@@ -63,6 +63,7 @@ docker build ${build_opts[@]+"${build_opts[@]}"} \
   --build-arg "bastion_image_bucket_prefix=${BASTION_IMAGE_BUCKET_PREFIX}" \
   --build-arg "bastion_image_storage_account_prefix=${BASTION_IMAGE_STORAGE_ACCOUNT_PREFIX}" \
   --build-arg "bastion_image_container=${BASTION_IMAGE_CONTAINER}" \
+  --build-arg "terraform_versions=${TERRAFORM_VERSIONS:-}" \
   -t "${image}" \
   "${root_dir}"
 
