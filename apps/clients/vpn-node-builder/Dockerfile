@@ -58,9 +58,14 @@ COPY apps/clients/vpn-node-builder /tmp/vpn-node-builder
 RUN pip install --no-cache-dir /tmp/vpn-node-builder \
     && rm -rf /tmp/vpn-node-builder
 
-COPY apps/clients/vpn-node-builder/scripts/prepare-image.sh /tmp/prepare-image.sh
-RUN chmod +x /tmp/prepare-image.sh && /tmp/prepare-image.sh \
-    && rm -f /tmp/prepare-image.sh
+# Terraform and provider versions come from cloud/cookbook/versions.json.
+# This argument replaces versions for a test, for example "aws=6.60.0 tls=4.4.0".
+ARG terraform_versions=""
+COPY apps/clients/vpn-node-builder/scripts/prepare-image.sh \
+    apps/clients/vpn-node-builder/scripts/apply_terraform_versions.py /tmp/
+RUN chmod +x /tmp/prepare-image.sh \
+    && TERRAFORM_VERSIONS="${terraform_versions}" /tmp/prepare-image.sh \
+    && rm -f /tmp/prepare-image.sh /tmp/apply_terraform_versions.py
 
 WORKDIR /work
 ENTRYPOINT ["vpnb"]
