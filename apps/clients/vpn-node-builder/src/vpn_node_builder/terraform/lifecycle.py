@@ -18,6 +18,7 @@ from vpn_node_builder.terraform.backend import (
 )
 from vpn_node_builder.terraform.filters import (
     DropPlanOutNoteFilter,
+    HideRandomStringFilter,
     compose_filters,
 )
 from vpn_node_builder.terraform.runner import run_terraform, run_terraform_tee
@@ -131,7 +132,7 @@ def terraform_plan(
         work_dir=work_dir,
         environ=environ,
         log_path=work_dir / "plan.log",
-        console_filter=compose_filters(DropPlanOutNoteFilter()),
+        console_filter=compose_filters(HideRandomStringFilter(), DropPlanOutNoteFilter()),
     )
 
 
@@ -146,14 +147,13 @@ def terraform_apply(
     debug_step("terraform apply")
     # Stream full apply output (including Outputs:). Secrets must be marked
     # ``sensitive = true`` in cookbook / module outputs so Terraform redacts them.
-    # Pass console_filter=compose_filters(...) here to filter apply console output.
     run_terraform_tee(
         ["apply", "-auto-approve"],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
         log_path=apply_log,
-        console_filter=compose_filters(),
+        console_filter=compose_filters(HideRandomStringFilter()),
     )
 
     output = run_terraform(
@@ -210,7 +210,7 @@ def terraform_destroy(
         work_dir=work_dir,
         environ=environ,
         log_path=apply_log,
-        console_filter=compose_filters(),
+        console_filter=compose_filters(HideRandomStringFilter()),
     )
     output_path = work_dir / "output.json"
     if output_path.exists():

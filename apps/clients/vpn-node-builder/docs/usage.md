@@ -181,6 +181,10 @@ vpnb deploy-node <NODE_TYPE> <CLOUD> [options]
 > **Caution:** A deploy starts immediately. `vpnb` does not ask for approval of
 > the plan. Use `-s` first to examine the changes.
 
+`vpnb` hides the generated passwords in the output of Terraform. The files `plan.log`,
+`apply.log` and `output.json` in the workspace can contain passwords. Do not send these
+files to other persons.
+
 To get a new node image on a node that exists, use `-u`.
 
 The results are in `.workspace/run/<node_type>/<cloud>/<region>/`. This directory

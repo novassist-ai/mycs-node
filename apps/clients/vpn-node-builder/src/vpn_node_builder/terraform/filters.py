@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
@@ -78,6 +79,41 @@ def drop_prefix(*prefixes: str) -> ConsoleFilter:
         return line
 
     return PredicateFilter(_pred)
+
+
+class HideRandomStringFilter:
+    """Hide the values of ``random_string`` resources.
+
+    The recipes make passwords and API keys with ``random_string``. Terraform
+    does not know that they are secret. It shows them as the resource ID in
+    progress lines, and as ``id`` and ``result`` in a plan.
+    """
+
+    HIDDEN = "(hidden)"
+    _ANSI = r"(?:\x1b\[[0-9;]*m)*"
+    # The value can contain "]" and quotation marks. Thus, match to the line end.
+    _PROGRESS_RE = re.compile(rf"(random_string\..*?\[id=).*?((?:, .*elapsed)?\]{_ANSI})$")
+    _BLOCK_RE = re.compile(r'resource "random_string" "')
+    _VALUE_RE = re.compile(
+        rf'^({_ANSI}\s*{_ANSI}[-+~]?{_ANSI}\s*{_ANSI}(?:id|result){_ANSI}\s*{_ANSI}=\s*).*".*$'
+    )
+    _BLOCK_END_RE = re.compile(rf"^{_ANSI}    {_ANSI}\}}")
+
+    def __init__(self) -> None:
+        self._in_block = False
+
+    def feed(self, line: str) -> Sequence[str]:
+        if self._BLOCK_RE.search(line):
+            self._in_block = True
+        elif self._in_block:
+            if self._BLOCK_END_RE.match(line):
+                self._in_block = False
+            else:
+                line = self._VALUE_RE.sub(rf"\g<1>{self.HIDDEN}", line)
+        return (self._PROGRESS_RE.sub(rf"\g<1>{self.HIDDEN}\g<2>", line),)
+
+    def flush(self) -> Sequence[str]:
+        return ()
 
 
 class DropPlanOutNoteFilter:

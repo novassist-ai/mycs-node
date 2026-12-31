@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -197,7 +197,8 @@ def run_cmd_tee(
     """Run a command, tee combined stdout/stderr to ``log_path``, print filtered lines.
 
     ``console_filter`` only affects the console; the log always stores the raw
-    stream. Filters may buffer lines and must be flushed at EOF.
+    stream. Filters may buffer lines and must be flushed at EOF. The error message
+    of a failed command contains only the filtered lines.
     """
     if is_debug():
         print(f"+ {' '.join(args)}", file=sys.stderr, flush=True)
@@ -205,6 +206,7 @@ def run_cmd_tee(
     env = dict(environ) if environ is not None else None
     log_path.parent.mkdir(parents=True, exist_ok=True)
     recorded: list[str] = []
+    shown: list[str] = []
 
     with (
         log_path.open("w", encoding="utf-8") as log_file,
@@ -223,13 +225,12 @@ def run_cmd_tee(
             log_file.write(raw)
             recorded.append(raw)
             line = raw.rstrip("\n")
-            if console_filter is None:
-                print(line, flush=True)
-            else:
-                for kept in console_filter.feed(line):
-                    print(kept, flush=True)
+            for kept in (line,) if console_filter is None else console_filter.feed(line):
+                shown.append(kept)
+                print(kept, flush=True)
         if console_filter is not None:
             for kept in console_filter.flush():
+                shown.append(kept)
                 print(kept, flush=True)
         returncode = proc.wait()
 
@@ -240,5 +241,5 @@ def run_cmd_tee(
         stderr="",
     )
     if check and result.returncode != 0:
-        _raise_command_failed(result)
+        _raise_command_failed(replace(result, stdout="\n".join(shown)))
     return result

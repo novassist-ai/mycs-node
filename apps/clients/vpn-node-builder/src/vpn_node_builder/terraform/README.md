@@ -35,6 +35,7 @@ output.
 
 | Filter | Function |
 |--------|----------|
+| `HideRandomStringFilter` | Hides the generated passwords and API keys |
 | `DropPlanOutNoteFilter` | Removes the note about the `-out` option |
 | `drop_prefix(...)` | Removes the lines that start with a prefix |
 | `compose_filters(...)` | Puts more than one filter together |

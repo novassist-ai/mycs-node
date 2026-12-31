@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from vpn_node_builder.core.debug import is_debug, set_debug
 from vpn_node_builder.core.process import friendly_command_error
 
@@ -93,3 +95,19 @@ def test_set_debug_only_true() -> None:
     assert is_debug() is False
     set_debug("yes")  # type: ignore[arg-type]
     assert is_debug() is False
+
+
+def test_run_cmd_tee_error_contains_only_filtered_lines(tmp_path, capsys) -> None:
+    from vpn_node_builder.core.errors import VpnNodeBuilderError
+    from vpn_node_builder.core.process import run_cmd_tee
+    from vpn_node_builder.terraform.filters import HideRandomStringFilter
+
+    log_path = tmp_path / "apply.log"
+    script = 'echo "random_string.a: Creating... [id=SECRET]"; echo failed; exit 1'
+    with pytest.raises(VpnNodeBuilderError) as error:
+        run_cmd_tee(
+            ["sh", "-c", script], log_path=log_path, console_filter=HideRandomStringFilter()
+        )
+    assert "SECRET" not in str(error.value)
+    assert "SECRET" not in capsys.readouterr().out
+    assert "SECRET" in log_path.read_text(encoding="utf-8")
