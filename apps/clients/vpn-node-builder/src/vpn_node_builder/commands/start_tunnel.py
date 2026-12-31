@@ -39,8 +39,7 @@ def start_tunnel(
     node_type: str = typer.Argument(
         PLACEHOLDER_NODE_TYPE,
         help=(
-            "Node type / recipe family (lists available types if omitted). "
-            "Required by vpnb to locate the deployment (bash snb only took CLOUD)."
+            "Node type / recipe family (lists available types if omitted)"
         ),
     ),
     cloud: str = typer.Argument(
@@ -71,7 +70,7 @@ def start_tunnel(
 ) -> None:
     """Start tunnel services that obfuscate VPN traffic to a bastion node.
 
-    Available for ``wg`` and ``ovpn`` VPN types.
+    Available for OpenVPN nodes (``ovpn``) with traffic masking.
     """
     region = resolve_option(region, None)
     tunnel_type = resolve_option(tunnel_type, None)

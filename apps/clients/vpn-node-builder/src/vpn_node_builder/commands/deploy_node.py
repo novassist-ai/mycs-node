@@ -16,12 +16,14 @@ from vpn_node_builder.core.cli_options import resolve_option
 from vpn_node_builder.core.debug import debug_detail, debug_step, set_debug
 from vpn_node_builder.core.environment import source_shell_files
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
 from vpn_node_builder.core.workspace import (
     PLACEHOLDER_CLOUD,
     PLACEHOLDER_NODE_TYPE,
     deployment_folder,
 )
 from vpn_node_builder.terraform.lifecycle import (
+    has_remote_modules,
     terraform_apply,
     terraform_init,
     terraform_plan,
@@ -148,8 +150,18 @@ def deploy_node(
             region=region,
             command="deploy_node",
         )
-        run_dir.mkdir(parents=True, exist_ok=True)
         env = ctx.environ
+        output_json = run_dir / "output.json"
+        deployed: dict = {}
+        if output_json.is_file():
+            deployed = json.loads(output_json.read_text(encoding="utf-8"))
+        apply_vpn_type(
+            env,
+            deployed_vpn_type=(deployed.get("cb_vpn_type") or {}).get("value"),
+        )
+        debug_detail(f"{VPN_TYPE_VAR}={env[VPN_TYPE_VAR]}")
+
+        run_dir.mkdir(parents=True, exist_ok=True)
         base_name = deployment_folder(validated.workspace, env)
         debug_detail(
             f"workspace={base_name} backend={validated.backend} "
@@ -160,10 +172,8 @@ def deploy_node(
         if no_idle_shutdown:
             env["TF_VAR_idle_action"] = ""
         else:
-            output_json = run_dir / "output.json"
-            if output_json.is_file():
-                data = json.loads(output_json.read_text(encoding="utf-8"))
-                idle = data.get("cb_idle_action", {}).get("value", "shutdown")
+            if deployed:
+                idle = deployed.get("cb_idle_action", {}).get("value", "shutdown")
                 env["TF_VAR_idle_action"] = str(idle if idle not in (None, "null") else "shutdown")
             else:
                 env["TF_VAR_idle_action"] = "shutdown"
@@ -220,7 +230,7 @@ def deploy_node(
                 session=ctx.session,
                 environ=env,
             )
-        elif init or not tf_dir.exists():
+        elif init or not tf_dir.exists() or has_remote_modules(tf_dir):
             terraform_init(
                 node_type=validated.node_type,
                 cloud=cloud,
