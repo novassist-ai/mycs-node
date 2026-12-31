@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from vpn_node_builder.terraform.filters import (
     DropPlanOutNoteFilter,
+    HideRandomStringFilter,
     compose_filters,
     drop_prefix,
 )
@@ -58,3 +59,28 @@ def test_compose_and_drop_prefix() -> None:
 
 def test_compose_filters_empty_is_none() -> None:
     assert compose_filters() is None
+
+
+def test_hide_random_string_values() -> None:
+    lines = [
+        "\x1b[0m\x1b[1mmodule.a.random_string.key: Refreshing state... [id=S#]c,ret]\x1b[0m",
+        "random_string.key: Destroying... [id=S#]c,ret]",
+        "aws_vpc.main: Refreshing state... [id=vpc-1]",
+        '  # random_string.key will be destroyed',
+        '  - resource "random_string" "key" {',
+        '      - id      = "S#]c,ret" -> null',
+        "      - keepers = {",
+        '          - "a" = "1"',
+        "        } -> null",
+        '      \x1b[31m-\x1b[0m\x1b[0m result  = "S#]c,ret" \x1b[90m-> null\x1b[0m',
+        "      - length  = 32 -> null",
+        "    }",
+        '  - resource "aws_vpc" "main" {',
+        '      - id = "vpc-1" -> null',
+    ]
+    out = _drain(HideRandomStringFilter(), lines)
+    assert "S#" not in "".join(out)
+    assert out[1] == "random_string.key: Destroying... [id=(hidden)]"
+    assert out[5] == "      - id      = (hidden)"
+    unchanged = [2, 3, 4, 6, 7, 8, 10, 11, 12, 13]
+    assert [out[i] for i in unchanged] == [lines[i] for i in unchanged]
