@@ -294,7 +294,7 @@ vpnb deploy-node <NODE_TYPE> <CLOUD> [options]
 | `-c`, `--clean` | Deletes the local Terraform files, and then initializes Terraform |
 | `-a`, `--no-idle-shutdown` | Keeps the node on when it has no clients |
 | `--use-existing-state` | Continues with a node that this project did not deploy. See [Workspace name](#workspace-name) |
-| `--dev` | Shows the inputs that come from a different node |
+| `--dev` | Prints the values that a recipe gets from a different node. They can include passwords |
 
 > **Caution:** A deploy starts immediately. `vpnb` does not ask for approval of
 > the plan. Use `-s` first to examine the changes.

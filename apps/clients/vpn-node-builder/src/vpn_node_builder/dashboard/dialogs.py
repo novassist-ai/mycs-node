@@ -257,7 +257,7 @@ class DeployDialog(Dialog[DeployRequest]):
         with Collapsible(title="Advanced options"):
             yield Checkbox("Delete the local Terraform files first (-c)", id="clean")
             yield Checkbox("Initialize Terraform again (-i)", id="init")
-            yield Checkbox("Show the inputs from a different node (--dev)", id="dev")
+            yield Checkbox("Print the values of the other node, also passwords (--dev)", id="dev")
 
     def compose_status(self) -> ComposeResult:
         yield Static(id="command", markup=False)
@@ -269,11 +269,19 @@ class DeployDialog(Dialog[DeployRequest]):
 
     def on_mount(self) -> None:
         if self._choices:
-            self.query_one("#other").display = False
+            self._show_other_options(False)
             types = list(self._choices.recipes)
             if types:
                 self.query_one("#type", Select).value = types[0]
+        else:
+            # The type of a node that uses a different node is "node:cookbook:recipe".
+            self._show_other_options(":" in self._base.target.node_type)
         self._update()
+
+    def _show_other_options(self, show: bool) -> None:
+        """Show the options of a recipe that uses the outputs of a different node."""
+        for widget in self.query("#other, #dev"):  # "#other" is only in the form of a new node.
+            widget.display = show
 
     def _selected(self, name: str) -> str | None:
         select = self.query_one(f"#{name}", Select)
@@ -300,11 +308,12 @@ class DeployDialog(Dialog[DeployRequest]):
         if target is None:
             return None
         idle = self.query_one("#idle", Checkbox).value
+        dev = self.query_one("#dev", Checkbox)
         return DeployRequest(
             target=target,
             clean=self.query_one("#clean", Checkbox).value,
             init=self.query_one("#init", Checkbox).value,
-            dev=self.query_one("#dev", Checkbox).value,
+            dev=dev.display and dev.value,
             no_idle_shutdown=idle if self._keep_idle else not idle,
             upgrade=bool(self._base and self._base.upgrade),
             rebuild=bool(self._base and self._base.rebuild),
@@ -328,7 +337,7 @@ class DeployDialog(Dialog[DeployRequest]):
     def _type_changed(self) -> None:
         assert self._choices is not None
         node_type = self._selected("type")
-        self.query_one("#other").display = node_type == _OTHER
+        self._show_other_options(node_type == _OTHER)
         clouds = self._choices.recipes.get(node_type or "", [])
         if node_type == _OTHER:
             clouds = self._choices.clouds

@@ -546,6 +546,40 @@ def test_a_new_directory_has_the_name_that_the_user_knows(
     dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=_make_empty)
 
 
+def test_deploy_form_prints_inputs_only_for_a_recipe_that_has_them(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("d")
+        await s.pilot.pause()
+        assert not s.app.screen.query_one("#dev").display
+        await s.pilot.press("escape", "n")
+        await s.pilot.pause()
+        form = s.app.screen
+        dev = form.query_one("#dev", Checkbox)
+        command = form.query_one("#command", Static)
+        assert not dev.display
+        form.query_one("#type", Select).value = "Other (node:cookbook:recipe)"
+        await s.pilot.pause()  # The form reads the regions again.
+        form.query_one("#other", Input).value = "sandbox:book:app"
+        dev.value = True
+        await s.until(lambda: not form.query_one("#region", Select).disabled)
+        form.query_one("#region", Select).value = "us-east-1"
+        await s.pilot.pause()
+        assert dev.display
+        assert "sandbox:book:app aws -r us-east-1 --dev" in str(command.content)
+        # A hidden option must have no effect.
+        form.query_one("#type", Select).value = "sandbox"
+        await s.pilot.pause()  # The form reads the regions again.
+        await s.until(lambda: not form.query_one("#region", Select).disabled)
+        form.query_one("#region", Select).value = "us-east-1"
+        await s.pilot.pause()
+        assert not dev.display
+        assert "sandbox aws -r us-east-1" in str(command.content)
+        assert "--dev" not in str(command.content)
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
 def test_only_the_form_of_a_dialog_scrolls(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         await s.ready()
