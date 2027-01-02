@@ -13,7 +13,14 @@ from vpn_node_builder.operations.deployment import Deployment
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.router.config import RouterFiles, RouterSettings
 from vpn_node_builder.router.profile import read_profile
-from vpn_node_builder.router.ssh import HostKey, RouterNotReachable, RouterShell
+from vpn_node_builder.router.ssh import (
+    HostKey,
+    RouterFunctionFailed,
+    RouterNotReachable,
+    RouterShell,
+    save_host_keys,
+    saved_host_keys,
+)
 
 EAST = NodeTarget("sandbox", "aws", "us-east-1")
 KEY = "AAAAC3NzaC1lZDI1NTE5AAAAIIbqg0rGk1Ff3cEhzVRlOGR0TnUqd6gDqXxvGHCMsTXZ"
@@ -59,10 +66,54 @@ def test_node_names_are_different_and_safe() -> None:
 
 
 def test_fingerprint_is_the_same_as_ssh_shows() -> None:
-    key = HostKey((f"r ssh-rsa {KEY}", f"r ssh-ed25519 {KEY}"))
+    key = HostKey(f"r ssh-ed25519 {KEY}")
     assert key.fingerprint.startswith("SHA256:")
     assert key.fingerprint.endswith("(ssh-ed25519)")
     assert "=" not in key.fingerprint
+
+
+def test_only_an_approved_host_key_is_accepted(fake: FakeRouter, monkeypatch) -> None:
+    ed25519, rsa, other = (f"ssh-ed25519 {KEY}", "ssh-rsa AAAA", "ssh-rsa BBBB")
+    found = [rsa, ed25519]
+
+    def scan(args: list[str], **_: object) -> SimpleNamespace:
+        return SimpleNamespace(stdout="".join(f"{args[-1]} {key}\n" for key in found).encode())
+
+    monkeypatch.setattr("vpn_node_builder.router.ssh._run", scan)
+    monkeypatch.setattr(router, "_workspace", lambda: fake.deployment.recipe.workspace)
+    settings = RouterSettings("192.168.1.1")
+    key, is_new = router.check_host_key(settings)
+    assert (key.key, is_new) == (ed25519, True)
+    save_host_keys(fake.files, key)
+    # The other key of this device is not approved. Thus, vpnb does not save it.
+    found[0] = other
+    assert router.check_host_key(settings) == (key, False)
+    found.remove(ed25519)
+    with pytest.raises(VpnNodeBuilderError, match="is not the key that you approved"):
+        router.check_host_key(settings)
+
+
+def test_setup_that_fails_keeps_the_old_router(fake: FakeRouter, monkeypatch) -> None:
+    monkeypatch.setattr(router, "_workspace", lambda: fake.deployment.recipe.workspace)
+    monkeypatch.setattr(router, "_project", lambda _: "my-nodes")
+    old = HostKey(f"192.168.1.1 ssh-ed25519 {KEY}")
+    save_host_keys(fake.files, old)
+    fake.answers = False
+    with pytest.raises(RouterNotReachable):
+        router.setup(RouterSettings("10.0.0.1"), HostKey(f"10.0.0.1 ssh-ed25519 {KEY}"), "pw")
+    assert saved_host_keys(fake.files) == (old,)
+    assert fake.files.load().address == "192.168.1.1"
+
+
+def test_ssh_gets_a_private_copy_of_the_key(fake: FakeRouter) -> None:
+    fake.files.key.write_text("key")
+    fake.files.key.chmod(0o777)
+    shell = RouterShell(fake.files, RouterSettings("192.168.1.1"))
+    with shell._command_with_key() as command:
+        key = Path(command[command.index("-i") + 1])
+        assert key.read_text() == "key"
+        assert key.stat().st_mode & 0o777 == 0o600
+    assert not key.exists()
 
 
 def test_vpn_users_of_the_settings() -> None:
@@ -132,6 +183,8 @@ def test_release_disconnects_only_from_this_node(fake: FakeRouter) -> None:
     router.release(fake.deployment)
     assert ["cmd_disconnect"] not in fake.calls
     fake.active = fake.name
+    router.release(fake.deployment, only_without_tunnel=True)
+    assert ["cmd_disconnect"] not in fake.calls
     router.release(fake.deployment)
     assert fake.calls[-1] == ["cmd_disconnect"]
 
@@ -151,6 +204,21 @@ def test_destroyed_node_is_removed_when_the_router_answers_again(
     router._remove_pending(RouterShell(fake.files, fake.files.load()))
     assert fake.calls == [["cmd_forget", fake.name]]
     assert fake.files.load().pending_removal == ()
+
+
+def test_cleanup_problem_does_not_hide_the_status(fake: FakeRouter, monkeypatch) -> None:
+    fake.files.add_pending("vpnb-old")
+
+    def run(*calls: list[str]) -> str:
+        if calls[0][0] == "cmd_forget":
+            raise RouterFunctionFailed("x")
+        return FakeRouter.run(fake, *calls)
+
+    monkeypatch.setattr(RouterShell, "run", lambda _, *calls, **k: run(*calls))
+    monkeypatch.setattr(router, "_project", lambda _: "my-nodes")
+    status = router.read_status(fake.deployment.recipe.workspace)
+    assert status.state == router.READY
+    assert fake.files.load().pending_removal == ("vpnb-old",)
 
 
 def test_project_without_a_router_runs_nothing(fake: FakeRouter) -> None:

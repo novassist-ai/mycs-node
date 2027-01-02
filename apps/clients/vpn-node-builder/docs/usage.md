@@ -282,7 +282,8 @@ Other Linux routers and OpenVPN nodes are not supported.
 
 1. Connect your computer to the LAN or the main Wi-Fi of the router.
 2. In the dashboard, select **Set up the router**.
-3. Type the address and the root password of the router, and select **Configure**.
+3. Type the address and the root password of the router, and select **Configure**. Leave the
+   password empty if the router has none.
 4. Make sure that the host key is the key of your router.
 5. If `vpnb` asks for it, restart the router.
 
@@ -298,13 +299,15 @@ switch on the router.
 ### Connect the router to a node
 
 1. Select the node, and then **Configure the router VPN**. Select a VPN user. Use a user that
-   only the router has. You can do this for each node.
+   only the router has. You can do this for each node. If the router uses this node now, it
+   connects again with the new VPN user.
 2. Select **Connect the router**. If the router is connected to a different node, `vpnb`
    disconnects it from that node first.
 
 While the router is connected:
 
-- All IPv4 and DNS traffic of the LAN goes through the node. IPv6 to the internet is blocked.
+- All IPv4 and DNS traffic of the LAN goes through the node. IPv6 to the internet and IPv6 DNS
+  are blocked.
   Guest networks use the normal connection.
 - If the tunnel stops, the LAN has no internet connection until the tunnel starts again. To go
   back to the normal connection, select **Disconnect the router**.

@@ -25,7 +25,7 @@ from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.operations import router
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.router.config import RouterSettings
-from vpn_node_builder.router.ssh import RouterSignInFailed
+from vpn_node_builder.router.ssh import RouterSignInFailed, _program
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("VPNB_OPENWRT_TESTS"), reason="VPNB_OPENWRT_TESTS is not set"
@@ -210,6 +210,33 @@ def test_full_life_of_a_router(
     assert "501:" not in device.rules() and "502:" not in device.rules()
     device.sh("rm /usr/fake/no-answer")
     assert "vpnb0" not in device.lan_route()
+
+    # A new configuration of the node that the router uses connects again.
+    router.connect(WEST)
+    router.configure(WEST, user="user1", password="pw")
+    assert router.read_status(workspace).is_active(WEST)
+    assert "dev vpnb0" in device.lan_route()
+    assert device.sh("uci get firewall.vpnb_dns6.target") == "REJECT"
+
+    # The computer of the user loses the connection while the router changes the node.
+    shell = router._open(workspace)
+    east_name = router.node_name("my-nodes", EAST)
+    with shell._command_with_key() as command, subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as ssh:
+        ssh.stdin.write(_program([["cmd_connect", east_name]]))
+        ssh.stdin.close()
+        ssh.stdout.readline()
+        ssh.kill()
+    device.wait_for(f"grep -q {east_name} /etc/vpnb/active && pgrep -f 'router.sh watch'")
+    assert "dev vpnb0" in device.lan_route()
+
+    # A firmware update keeps the network settings, but not the directory of vpnb.
+    device.sh("mv /etc/vpnb /tmp/vpnb")
+    assert router.read_status(workspace).state == router.NOT_SET_UP
+    router.setup(settings, key, "")
+    assert "502:" not in device.rules()
+    device.sh("rm -rf /etc/vpnb; mv /tmp/vpnb /etc/vpnb; rm /etc/vpnb/active")
 
     # A DNS server that does not answer must not stop the LAN.
     device.sh("touch /usr/fake/no-dns")

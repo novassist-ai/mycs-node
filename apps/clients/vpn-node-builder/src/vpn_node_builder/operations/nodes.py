@@ -52,7 +52,8 @@ def start(target: NodeTarget) -> None:
     """Start the VM of a node. Then deploy, because its address can change."""
     deployment = open_deployment(target, "start_node")
     node = deployment.read_node()
-    router.release(deployment)
+    # A tunnel that operates shows that the node is on. Then this function fails.
+    router.release(deployment, only_without_tunnel=True)
     state = deployment.vm_state(node)
     if state != "stopped":
         raise VpnNodeBuilderError(f'Cannot start a node with the state "{state}".')

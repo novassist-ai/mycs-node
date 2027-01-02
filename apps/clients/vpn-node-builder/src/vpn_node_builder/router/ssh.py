@@ -7,9 +7,11 @@ import binascii
 import hashlib
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -35,25 +37,29 @@ class RouterSignInFailed(VpnNodeBuilderError):
     """The router does not accept the key or the password, or its host key is different."""
 
 
+class RouterFunctionFailed(VpnNodeBuilderError):
+    """The router answered, but the function did not succeed."""
+
+
 def router_script() -> str:
     return resources.files(__package__).joinpath("router.sh").read_text(encoding="utf-8").strip()
 
 
 @dataclass(frozen=True)
 class HostKey:
-    """The keys that identify the router, in the format of ``known_hosts``."""
+    """A key that identifies the router, as a line of ``known_hosts``."""
 
-    lines: tuple[str, ...]
+    line: str
 
     @property
-    def keys(self) -> frozenset[str]:
-        return frozenset(line.split(None, 1)[1] for line in self.lines)
+    def key(self) -> str:
+        """The type and the key, without the address of the router."""
+        return self.line.split(None, 1)[1]
 
     @property
     def fingerprint(self) -> str:
-        """The fingerprint as ``ssh`` shows it. ED25519 is the key that ssh prefers."""
-        line = min(self.lines, key=lambda line: "ssh-ed25519" not in line)
-        _, kind, data = line.split()[:3]
+        """The fingerprint as ``ssh`` shows it."""
+        kind, data = self.key.split()[:2]
         digest = hashlib.sha256(base64.b64decode(data)).digest()
         return f"SHA256:{base64.b64encode(digest).decode().rstrip('=')} ({kind})"
 
@@ -66,14 +72,18 @@ def _run(args: list[str], **options: object) -> subprocess.CompletedProcess[byte
         raise VpnNodeBuilderError(f'The program "{args[0]}" is not installed.') from exc
 
 
-def read_host_key(settings: RouterSettings) -> HostKey:
-    """Ask the router for its host key. This needs no password."""
+def read_host_keys(settings: RouterSettings) -> tuple[HostKey, ...]:
+    """Ask the router for its host keys, the best one first. This needs no password.
+
+    This does not prove that the router has the private keys. Thus, save only a key
+    that the user approved: ssh then refuses a device that has only the other keys.
+    """
     settings.check()
     result = _run(
         ["ssh-keyscan", "-T", str(CONNECT_SECONDS), "-p", str(settings.port), settings.address],
         stdin=subprocess.DEVNULL,
     )
-    lines = []
+    keys = []
     for line in result.stdout.decode(errors="replace").splitlines():
         parts = line.split()
         if line.startswith("#") or len(parts) != 3:
@@ -82,22 +92,27 @@ def read_host_key(settings: RouterSettings) -> HostKey:
             base64.b64decode(parts[2], validate=True)
         except binascii.Error:
             continue
-        lines.append(line)
-    if not lines:
+        keys.append(HostKey(line))
+    if not keys:
         raise RouterNotReachable(
             f"There is no SSH server at {settings.address}, port {settings.port}. Make sure that "
             "this computer is on the network of the router and that SSH is on. On a Mac, also "
             "permit Docker in System Settings > Privacy & Security > Local Network."
         )
-    return HostKey(tuple(sorted(lines)))
+    # ED25519 is the key that ssh prefers.
+    return tuple(sorted(keys, key=lambda key: ("ssh-ed25519" not in key.line, key.line)))
 
 
-def saved_host_key(files: RouterFiles) -> HostKey | None:
-    """Return the host key that the user approved."""
+def saved_host_keys(files: RouterFiles) -> tuple[HostKey, ...]:
+    """Return the host keys that the user approved."""
     if not files.known_hosts.is_file():
-        return None
+        return ()
     lines = files.known_hosts.read_text(encoding="utf-8").splitlines()
-    return HostKey(tuple(lines)) if lines else None
+    return tuple(HostKey(line) for line in lines if line.strip())
+
+
+def save_host_keys(files: RouterFiles, *keys: HostKey) -> None:
+    files.known_hosts.write_text("".join(f"{key.line}\n" for key in keys), encoding="utf-8")
 
 
 def make_key(files: RouterFiles, comment: str) -> None:
@@ -123,9 +138,10 @@ class RouterShell:
     files: RouterFiles
     settings: RouterSettings
 
-    def _options(self) -> list[str]:
+    def _command(self, *options: str) -> list[str]:
+        """Return the command that runs the script from its input."""
         # "-F /dev/null": the SSH settings of the user must not change the connection.
-        options = ["ssh", "-F", "/dev/null", "-T", "-p", str(self.settings.port)]
+        command = ["ssh", "-F", "/dev/null", "-T", "-p", str(self.settings.port)]
         for option in (
             f"UserKnownHostsFile={shlex.quote(str(self.files.known_hosts))}",
             "GlobalKnownHostsFile=/dev/null",
@@ -135,8 +151,28 @@ class RouterShell:
             "ServerAliveCountMax=6",
             "LogLevel=ERROR",
         ):
-            options += ["-o", option]
-        return options
+            command += ["-o", option]
+        return [*command, *options, f"root@{self.settings.address}", "sh -s"]
+
+    @contextmanager
+    def _command_with_key(self) -> Iterator[list[str]]:
+        """Return the command that signs in with the key of the project.
+
+        ssh refuses a key that other users can read. Docker on Windows shows all files of
+        the project in that way. Thus, ssh gets a copy.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory) / "key"
+            try:
+                shutil.copyfile(self.files.key, key)
+            except FileNotFoundError as exc:
+                raise RouterSignInFailed(
+                    "The SSH key of this project is missing. Set up the router again."
+                ) from exc
+            key.chmod(0o600)
+            yield self._command(
+                "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"
+            )
 
     def run(self, *calls: Call, show: bool = False) -> str:
         """Run the functions in one SSH session, and return their output.
@@ -144,11 +180,13 @@ class RouterShell:
         With ``show``, also show each line immediately. The functions get no
         input, because the script itself comes from the input.
         """
-        options = ["-i", str(self.files.key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"]
-        args = [*self._options(), *options, f"root@{self.settings.address}", "sh -s"]
         debug_step(f"router: {', '.join(call[0] for call in calls)}")
         # A file, and not a pipe: ssh can write much text before it reads the full script.
-        with tempfile.TemporaryFile() as script, tempfile.TemporaryFile() as errors:
+        with (
+            self._command_with_key() as args,
+            tempfile.TemporaryFile() as script,
+            tempfile.TemporaryFile() as errors,
+        ):
             script.write(_program(calls))
             script.seek(0)
             lines: list[str] = []
@@ -171,8 +209,8 @@ class RouterShell:
 
     def read_file(self, call: Call) -> bytes:
         """Run one function that prints a binary file."""
-        args = [*self._options(), "-i", str(self.files.key), "-o", "BatchMode=yes"]
-        result = _run([*args, f"root@{self.settings.address}", "sh -s"], input=_program([call]))
+        with self._command_with_key() as args:
+            result = _run(args, input=_program([call]))
         self._check(result.returncode, [], result.stderr.decode(errors="replace"))
         return result.stdout
 
@@ -194,14 +232,11 @@ class RouterShell:
                 "DISPLAY": os.environ.get("DISPLAY") or ":0",
             }
             result = _run(
-                [
-                    *self._options(),
+                self._command(
                     "-o", "PubkeyAuthentication=no",
                     "-o", "PreferredAuthentications=password,keyboard-interactive",
                     "-o", "NumberOfPasswordPrompts=1",
-                    f"root@{self.settings.address}",
-                    "sh -s",
-                ],
+                ),
                 input=_program([call]),
                 env=environ,
             )
@@ -217,10 +252,10 @@ class RouterShell:
             return
         found = [line.removeprefix(_ERROR_PREFIX) for line in lines if _ERROR_PREFIX in line[:7]]
         if found:
-            raise VpnNodeBuilderError(found[-1])
+            raise RouterFunctionFailed(found[-1])
         detail = errors.strip()
         if code != 255:  # ssh uses 255 for its own errors.
-            raise VpnNodeBuilderError(
+            raise RouterFunctionFailed(
                 f"The command on the router failed ({code}). {detail or ' '.join(lines[-3:])}"
             )
         address = self.settings.address

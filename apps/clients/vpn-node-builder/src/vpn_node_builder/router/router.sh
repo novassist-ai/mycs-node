@@ -22,7 +22,11 @@ DEFAULT_DNS=1.1.1.1
 PACKAGES="strongswan-full ip-full xfrm"
 MIN_FREE_KB=10240
 
-say() { echo "$*"; }
+# Complete a change also if the computer of the user closes the SSH session. Without this,
+# the router could stop between two nodes, and the LAN would have no internet connection.
+trap "" HUP PIPE
+
+say() { echo "$*" 2>/dev/null; return 0; }
 # vpnb shows the text after "ERROR: " to the user.
 fail() { echo "ERROR: $*"; exit 1; }
 
@@ -312,6 +316,8 @@ cmd_setup() {
 
   mkdir -p "$VPNB_DIR/nodes" /etc/strongswan.d
   chmod 700 "$VPNB_DIR"
+  # A firmware update keeps the rules that block the LAN, but not the active node.
+  if [ -z "$(active_node)" ] && [ -n "$(uci -q get network.vpnb_tunnel)" ]; then unroute_lan; fi
   if [ ! -f "$VPNB_DIR/services" ]; then
     # To restore the services when the user removes vpnb from the router.
     for service in ipsec swanctl; do
@@ -398,8 +404,6 @@ node_files() {
 # cmd_configure <node> <description> <connection> <certificate> <CA> <private key>
 cmd_configure() {
   node=$1
-  was_active=$(active_node)
-  if [ "$was_active" = "$node" ]; then cmd_disconnect; fi
   mkdir -p "$SWANCTL/conf.d" "$SWANCTL/x509" "$SWANCTL/x509ca" "$SWANCTL/private"
   (
     umask 077
@@ -408,8 +412,16 @@ cmd_configure() {
       && printf '%s\n' "$5" > "$SWANCTL/x509ca/$node.pem" \
       && printf '%s\n' "$3" > "$SWANCTL/conf.d/$node.conf" \
       && printf '%s\n' "$2" > "$VPNB_DIR/nodes/$node"
-  ) || { rm -f $(node_files "$node"); fail "The router could not save the files."; }
+  ) || {
+    [ "$(active_node)" != "$node" ] || cmd_disconnect
+    rm -f $(node_files "$node")
+    fail "The router could not save the files."
+  }
   say "The VPN of the node is configured on the router."
+  if [ "$(active_node)" = "$node" ]; then
+    say "The router uses this node. Connecting again..."
+    cmd_connect "$node"
+  fi
 }
 
 # cmd_forget <node>...: disconnect the nodes and remove their configuration.
@@ -418,7 +430,9 @@ cmd_forget() {
     [ "$(active_node)" != "$node" ] || cmd_disconnect
     rm -f $(node_files "$node")
   done
+  # strongSwan can also report an error for a different file. The files are gone in all cases.
   [ ! -S /var/run/charon.vici ] || load_nodes
+  return 0
 }
 
 load_nodes() { swanctl --load-all --noprompt >/dev/null 2>&1; }
@@ -467,6 +481,7 @@ has_traffic() {
 # Send the LAN traffic only through the tunnel. Without a tunnel, rule 502 stops it.
 route_lan() {
   lan=$(cat "$VPNB_DIR/lan")
+  zone=$(zone_of "$lan")
   dns=$(node_dns)
   if [ -n "$dns" ] && ! dns_answers "$dns"; then
     say "The DNS server of the node ($dns) does not answer. The LAN uses $DEFAULT_DNS through the tunnel."
@@ -486,6 +501,8 @@ set network.vpnb_block_$type.action=unreachable
 set network.vpnb_block_$type.priority=502
 END
   done
+  # The redirect sends the DNS queries to the node. It is only for IPv4. Thus, reject the IPv6
+  # queries, because the router would answer them without the tunnel.
   uci batch >/dev/null <<END || fail "Could not change the network settings."
 set network.vpnb_tunnel=rule
 set network.vpnb_tunnel.in=$lan
@@ -494,7 +511,7 @@ set network.vpnb_tunnel.priority=501
 commit network
 set firewall.vpnb_dns=redirect
 set firewall.vpnb_dns.name=vpnb-dns
-set firewall.vpnb_dns.src=$(zone_of "$lan")
+set firewall.vpnb_dns.src=$zone
 set firewall.vpnb_dns.family=ipv4
 set firewall.vpnb_dns.proto='tcp udp'
 set firewall.vpnb_dns.src_dport=53
@@ -502,6 +519,13 @@ set firewall.vpnb_dns.dest_ip=$dns
 set firewall.vpnb_dns.dest_port=53
 set firewall.vpnb_dns.target=DNAT
 set firewall.vpnb_dns.reflection=0
+set firewall.vpnb_dns6=rule
+set firewall.vpnb_dns6.name=vpnb-dns6
+set firewall.vpnb_dns6.src=$zone
+set firewall.vpnb_dns6.family=ipv6
+set firewall.vpnb_dns6.proto='tcp udp'
+set firewall.vpnb_dns6.dest_port=53
+set firewall.vpnb_dns6.target=REJECT
 commit firewall
 END
   reload_network
@@ -531,7 +555,7 @@ unroute_lan() {
     uci -q delete "network.$name"
   done
   uci commit network
-  uci -q delete firewall.vpnb_dns
+  for name in vpnb_dns vpnb_dns6; do uci -q delete "firewall.$name"; done
   uci commit firewall
   reload_network
   reload_firewall
@@ -604,10 +628,24 @@ cmd_watch() {
 
 # --- Remove ---
 
+restore_services() {
+  /etc/init.d/swanctl stop >/dev/null 2>&1
+  if grep -qx swanctl "$VPNB_DIR/services"; then
+    /etc/init.d/swanctl start >/dev/null 2>&1
+  else
+    /etc/init.d/swanctl disable >/dev/null 2>&1
+  fi
+  if grep -qx ipsec "$VPNB_DIR/services"; then
+    /etc/init.d/ipsec enable >/dev/null 2>&1
+    /etc/init.d/ipsec start >/dev/null 2>&1
+  fi
+}
+
 # cmd_remove <SSH public key>: remove all that vpnb added. Keep the packages.
 cmd_remove() {
-  if [ -d "$VPNB_DIR" ]; then
-    [ ! -x "$VPNB_SERVICE" ] || cmd_disconnect >/dev/null
+  # A firmware update can delete the directory and keep the network settings.
+  if [ -d "$VPNB_DIR" ] || [ -n "$(uci -q get network.$DEVICE 2>/dev/null)" ]; then
+    cmd_disconnect >/dev/null
     for file in "$VPNB_DIR"/nodes/*; do
       [ ! -f "$file" ] || rm -f $(node_files "${file##*/}")
     done
@@ -618,16 +656,7 @@ cmd_remove() {
     reload_network
     reload_firewall
     rm -f "$STRONGSWAN_OPTIONS" "$VPNB_SERVICE"
-    /etc/init.d/swanctl stop >/dev/null 2>&1
-    if grep -qx swanctl "$VPNB_DIR/services" 2>/dev/null; then
-      /etc/init.d/swanctl start >/dev/null 2>&1
-    else
-      /etc/init.d/swanctl disable >/dev/null 2>&1
-    fi
-    if grep -qx ipsec "$VPNB_DIR/services" 2>/dev/null; then
-      /etc/init.d/ipsec enable >/dev/null 2>&1
-      /etc/init.d/ipsec start >/dev/null 2>&1
-    fi
+    [ ! -f "$VPNB_DIR/services" ] || restore_services
     rm -rf "$VPNB_DIR" "$VPNB_RUN"
   fi
   [ -z "$1" ] || remove_key "$1"

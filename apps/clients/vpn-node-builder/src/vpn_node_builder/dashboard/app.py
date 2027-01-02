@@ -142,6 +142,7 @@ class Dashboard(App[None]):
         self.workspace: WorkspaceContext | None = None
         self.environ: dict[str, str] = {}
         self.router: router.RouterStatus | None = None
+        self._router_reads = 0
         self.busy = False
         self.trace_output = False
         self.last_result = ""
@@ -229,14 +230,11 @@ class Dashboard(App[None]):
             )
 
     def _offer_init(self) -> None:
-        self.push_screen(
-            ConfirmDialog(
-                "This project does not have all its configuration files. "
-                "Do you want to make them?",
-                yes="Create the files",
-                no="Not now",
-            ),
-            lambda yes: self._do_init() if yes else None,
+        self._confirm(
+            "This project does not have all its configuration files. Do you want to make them?",
+            "Create the files",
+            self._do_init,
+            no="Not now",
         )
 
     def _offer_credentials(self) -> None:
@@ -299,21 +297,20 @@ class Dashboard(App[None]):
         """Read the nodes and their status in a thread."""
         if self.workspace is None:
             return
+        # Without an internet connection, the clouds need minutes to fail. The router can be
+        # the cause. Thus, always read the router immediately, and not after the clouds.
+        router_thread = self._start_router_read(self.workspace)
         if self._refreshing:
             # An operation can change a node after the thread reads its status.
             self._refresh_again = True
             return
         self._refreshing = True
         self.table.border_subtitle = "reading the status..."
-        self._read_nodes(self.workspace)
+        self._read_nodes(self.workspace, router_thread)
 
     @work(thread=True)
-    def _read_nodes(self, workspace: WorkspaceContext) -> None:
+    def _read_nodes(self, workspace: WorkspaceContext, router_thread: threading.Thread) -> None:
         problem = ""
-        # Without an internet connection, the clouds need minutes to fail. The router can be
-        # the cause. Thus, do not wait for the clouds before the router.
-        router_thread = threading.Thread(target=self._read_router, args=(workspace,), daemon=True)
-        router_thread.start()
         with capture_output(lambda _: None):
             environ = load_soft_environ(workspace.working_dir)
             try:
@@ -329,9 +326,20 @@ class Dashboard(App[None]):
         router_thread.join()
         self._from_thread(self._refresh_ended, problem)
 
-    def _read_router(self, workspace: WorkspaceContext) -> None:
+    def _start_router_read(self, workspace: WorkspaceContext) -> threading.Thread:
+        self._router_reads += 1
+        thread = threading.Thread(
+            target=self._read_router, args=(workspace, self._router_reads), daemon=True
+        )
+        thread.start()
+        return thread
+
+    def _read_router(self, workspace: WorkspaceContext, number: int) -> None:
         with capture_output(lambda _: None):
-            self._from_thread(self._show_router, self._router_status(workspace))
+            status = self._router_status(workspace)
+        # A slow read must not replace the result of a newer one.
+        if number == self._router_reads:
+            self._from_thread(self._show_router, status)
 
     def _router_status(self, workspace: WorkspaceContext) -> router.RouterStatus | None:
         """Read the status of the router. A problem must not stop the dashboard."""
@@ -551,8 +559,20 @@ class Dashboard(App[None]):
     def _confirm_typed(
         self, text: str, target: NodeTarget, yes: str, proceed: Callable[[], None]
     ) -> None:
+        self._confirm(text, yes, proceed, expected=target.region or target.cloud)
+
+    def _confirm(
+        self,
+        text: str,
+        yes: str,
+        proceed: Callable[[], None],
+        *,
+        no: str = "Cancel",
+        expected: str = "",
+    ) -> None:
+        """Call ``proceed`` if the user accepts."""
         self.push_screen(
-            ConfirmDialog(text, yes=yes, expected=target.region or target.cloud),
+            ConfirmDialog(text, yes=yes, no=no, expected=expected),
             lambda accepted: proceed() if accepted else None,
         )
 
@@ -642,24 +662,21 @@ class Dashboard(App[None]):
     def _approve_host_key(
         self, settings: RouterSettings, password: str, key: HostKey, is_new: bool
     ) -> None:
-        def set_up(accepted: bool | None) -> None:
-            if accepted:
-                self._run(
-                    f"set up the router {settings.address}",
-                    self._command("router", options=[settings.address]),
-                    lambda: router.setup(settings, key, password),
-                    done=self._router_set_up,
-                )
+        def set_up() -> None:
+            self._run(
+                f"set up the router {settings.address}",
+                self._command("router", options=[settings.address]),
+                lambda: router.setup(settings, key, password),
+                done=self._router_set_up,
+            )
 
         if not is_new:
-            set_up(True)
+            set_up()
             return
-        self.push_screen(
-            ConfirmDialog(
-                f"The router at {settings.address} has this host key:\n\n  {key.fingerprint}\n\n"
-                "Continue only if this is your router. vpnb sends it the root password.",
-                yes="This is my router",
-            ),
+        self._confirm(
+            f"The router at {settings.address} has this host key:\n\n  {key.fingerprint}\n\n"
+            "Continue only if this is your router. vpnb sends it the root password.",
+            "This is my router",
             set_up,
         )
 
@@ -667,21 +684,17 @@ class Dashboard(App[None]):
         if status.state != router.RESTART:
             self.notify(f"The router is {status.state}.")
             return
-        self.push_screen(
-            ConfirmDialog(
-                "The packages are installed. The router must restart before it can make a "
-                "tunnel. All devices lose their connection for some minutes.",
-                yes="Restart the router",
-                no="Not now",
-            ),
-            lambda yes: self._run(
+        self._confirm(
+            "The packages are installed. The router must restart before it can make a tunnel. "
+            "All devices lose their connection for some minutes.",
+            "Restart the router",
+            lambda: self._run(
                 "restart the router",
                 self._command("router", options=[status.address, "--restart"]),
                 router.restart,
                 done=self._router_set_up,
-            )
-            if yes
-            else None,
+            ),
+            no="Not now",
         )
 
     def _do_router_status(self) -> None:
@@ -704,15 +717,14 @@ class Dashboard(App[None]):
             f"the router {self.router.address}. The LAN uses the normal connection. The installed "
             "packages stay."
         )
-        self.push_screen(
-            ConfirmDialog(text, yes="Forget the router" if force else "Remove"),
-            lambda yes: self._run(
+        self._confirm(
+            text,
+            "Forget the router" if force else "Remove",
+            lambda: self._run(
                 "remove the router",
                 self._command("router_remove", options=["--force"] if force else []),
                 lambda: router.remove(force=force),
-            )
-            if yes
-            else None,
+            ),
         )
 
     def _do_router_vpn(self, target: NodeTarget) -> None:
@@ -744,22 +756,18 @@ class Dashboard(App[None]):
             if self.router.active
             else ""
         )
-        self.push_screen(
-            ConfirmDialog(
-                f"All devices in the LAN of the router will use {target.label}.\n\n{previous}"
-                "- While the router is connected, the node does not stop when it is idle. This "
-                "can cost money.\n"
-                "- If the tunnel stops, the LAN has no internet connection until the tunnel "
-                "starts again or you disconnect the router.",
-                yes="Connect",
-            ),
-            lambda yes: self._run(
+        self._confirm(
+            f"All devices in the LAN of the router will use {target.label}.\n\n{previous}"
+            "- While the router is connected, the node does not stop when it is idle. This "
+            "can cost money.\n"
+            "- If the tunnel stops, the LAN has no internet connection until the tunnel "
+            "starts again or you disconnect the router.",
+            "Connect",
+            lambda: self._run(
                 f"connect the router to {target.label}",
                 self._command("router_connect", target),
                 lambda: router.connect(target),
-            )
-            if yes
-            else None,
+            ),
         )
 
     def _do_stop(self, target: NodeTarget) -> None:

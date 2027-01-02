@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -31,13 +31,15 @@ from vpn_node_builder.router.config import RouterFiles, RouterSettings
 from vpn_node_builder.router.profile import read_profile
 from vpn_node_builder.router.ssh import (
     HostKey,
+    RouterFunctionFailed,
     RouterNotReachable,
     RouterShell,
     RouterSignInFailed,
     make_key,
-    read_host_key,
+    read_host_keys,
     router_script,
-    saved_host_key,
+    save_host_keys,
+    saved_host_keys,
 )
 
 NO_ROUTER = "the project has no router"
@@ -150,7 +152,8 @@ def read_status(workspace: WorkspaceContext) -> RouterStatus | None:
     project = _project(workspace)
     shell = RouterShell(_files(workspace), settings)
     try:
-        _remove_pending(shell)
+        with suppress(RouterFunctionFailed):  # Try again the next time.
+            _remove_pending(shell)
         return _query(shell, project)
     except RouterNotReachable as exc:
         return RouterStatus(settings.address, NOT_REACHABLE, problem=str(exc), project=project)
@@ -246,12 +249,14 @@ def check_host_key(settings: RouterSettings) -> tuple[HostKey, bool]:
     """Return the key of the router, and True if the user must approve it."""
     files = _files(_workspace())
     emit(f"Reading the host key of {settings.address}...", markup=False)
-    found = read_host_key(settings)
-    old, old_settings = saved_host_key(files), files.load()
-    if old is None or old_settings is None:
-        return found, True
-    if old.keys & found.keys:
-        return found, False
+    found = read_host_keys(settings)
+    approved = {key.key for key in saved_host_keys(files)}
+    old_settings = files.load()
+    if not approved or old_settings is None:
+        return found[0], True
+    for key in found:
+        if key.key in approved:
+            return key, False
     if old_settings.address == settings.address:
         raise VpnNodeBuilderError(
             f"The host key of {settings.address} is not the key that you approved. Possibly this "
@@ -280,13 +285,16 @@ def setup(settings: RouterSettings, host_key: HostKey, password: str) -> RouterS
     )
     settings.check()
     make_key(files, f"vpnb-{project}")
-    files.known_hosts.write_text("\n".join(host_key.lines) + "\n", encoding="utf-8")
+    old_host_keys = saved_host_keys(files)
+    save_host_keys(files, host_key)
     shell = RouterShell(files, settings)
     try:
         _sign_in(shell, password)
     except VpnNodeBuilderError:
         if old is None:
             files.delete()  # The user can correct the address and try again.
+        else:
+            save_host_keys(files, *old_host_keys)
         raise
     files.save(settings)
     emit("[green]Signed in to the router.[/green]")
@@ -302,15 +310,18 @@ def setup(settings: RouterSettings, host_key: HostKey, password: str) -> RouterS
 
 
 def _sign_in(shell: RouterShell, password: str) -> None:
-    """Use the key of the project. If the router does not know it, install it first."""
+    """Install the key of the project on the router."""
+    add_key = ["cmd_add_key", _public_key(shell.files)]
     try:
-        shell.run(["true"])
+        # A router without a root password accepts all keys. Thus, also install the key then,
+        # because the user can set a password later.
+        shell.run(add_key)
         return
     except RouterSignInFailed:
         if not password:
             raise
     emit("Installing the SSH key of this project...")
-    shell.run_with_password(["cmd_add_key", _public_key(shell.files)], password)
+    shell.run_with_password(add_key, password)
     shell.run(["true"])
 
 
@@ -468,7 +479,10 @@ def _require_running(deployment: Deployment, node: NodeRecord) -> None:
 
 
 def configure(target: NodeTarget, *, user: str, password: str) -> None:
-    """Install the VPN of one user of the node on the router. Do not connect."""
+    """Install the VPN of one user of the node on the router.
+
+    The router connects again if it uses this node now.
+    """
     deployment, node, shell = _open_node(target, "configure_router")
     if not password:
         password = vpn_users(deployment.environ).get(user, "")
@@ -550,8 +564,10 @@ def _warn_about_router(action: str) -> Iterator[None]:
         emit(f"\nCaution: vpnb could not {action}. {exc}\n", markup=False)
 
 
-def release(deployment: Deployment) -> None:
+def release(deployment: Deployment, *, only_without_tunnel: bool = False) -> None:
     """Disconnect the router from the node, before an operation that can stop the node.
+
+    With ``only_without_tunnel``, keep a connection that operates.
 
     This computer can be in the LAN of the router. Then the operation would lose
     its own internet connection together with the node.
@@ -561,7 +577,10 @@ def release(deployment: Deployment) -> None:
         if load_settings(workspace) is None:
             return
         shell = _open(workspace)
-        if not _query(shell, deployment.workspace_name).is_active(deployment.target):
+        status = _query(shell, deployment.workspace_name)
+        if not status.is_active(deployment.target):
+            return
+        if only_without_tunnel and status.state == CONNECTED:
             return
         emit("\nDisconnecting the router from the node...")
         shell.run(["cmd_disconnect"], show=True)

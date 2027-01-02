@@ -107,7 +107,8 @@ The node does not answer, and the LAN has no internet connection. The router tri
 20 seconds. If the node is off, select **Disconnect the router**, and then start the node. To see
 the messages of the router, run `logread -e vpnb` on the router.
 
-If a router upgrade deleted the packages, set up the router again.
+If a firmware update deleted the packages, the LAN can have no internet connection. Set up the
+router again. Then configure and connect the nodes again.
 
 ### The router is connected, but the LAN has no internet connection
 

@@ -37,8 +37,8 @@ class RouterDialog(Dialog[tuple[RouterSettings, str]]):
         yield self._field("Router address", Input(settings.address, id="address", compact=True))
         yield self._field("Root password", Input(password=True, id="password", compact=True))
         yield Label(
-            "vpnb uses the password only one time, to install an SSH key. It does not save it."
-            + (" It can be empty if the router has the key." if self._settings else ""),
+            "vpnb uses the password only one time, to install an SSH key. It does not save it. "
+            "It can be empty if the router has no password, or already has the key.",
             classes="hint",
         )
         yield Collapsible(
@@ -73,10 +73,7 @@ class RouterDialog(Dialog[tuple[RouterSettings, str]]):
         )
         try:
             settings.check()
-            password = self.query_one("#password", Input).value
-            if not password and self._settings is None:
-                raise VpnNodeBuilderError("Type the root password of the router.")
         except VpnNodeBuilderError as exc:
             self.query_one("#problem", Static).update(str(exc))
         else:
-            self.dismiss((settings, password))
+            self.dismiss((settings, self.query_one("#password", Input).value))

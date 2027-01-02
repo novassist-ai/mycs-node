@@ -38,7 +38,7 @@ def setup_router(
         password = os.environ.get(PASSWORD_ENV)
         if password is None:
             password = typer.prompt(
-                "Root password (empty if the router has the key of this project)",
+                "Root password (empty if the router has none, or has the key of this project)",
                 default="",
                 hide_input=True,
                 show_default=False,

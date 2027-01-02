@@ -15,7 +15,7 @@ from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.router.config import RouterFiles, RouterSettings
 from vpn_node_builder.router.ssh import HostKey
 
-KEY = HostKey(("192.168.1.1 ssh-ed25519 AAAA",))
+KEY = HostKey("192.168.1.1 ssh-ed25519 AAAA")
 OTHER = router.RouterNode("sandbox/aws/us-west-2", "my-nodes", "192.0.2.2", "user1")
 
 
@@ -90,10 +90,10 @@ def test_set_up_asks_for_the_key_and_the_restart(tmp_path, monkeypatch, fake) ->
         await s.pilot.pause()
         dialog = s.app.screen
         assert isinstance(dialog, RouterDialog)
-        dialog.query_one("#address", Input).value = "192.168.1.1"
         dialog.query_one("#yes", Button).press()
         await s.pilot.pause()
-        assert s.app.screen is dialog  # There is no password.
+        assert s.app.screen is dialog  # There is no address.
+        dialog.query_one("#address", Input).value = "192.168.1.1"
         dialog.query_one("#password", Input).value = "s3cret"
         dialog.query_one("#yes", Button).press()
         await s.until(lambda: isinstance(s.app.screen, ConfirmDialog))
@@ -258,10 +258,14 @@ def test_router_status_does_not_wait_for_the_clouds(tmp_path, monkeypatch, fake)
             s.app.action_start("router_disconnect")
             await s.until(lambda: fake.calls)
             assert fake.calls == [("disconnect", {})]
+            # The new status appears while the first request still waits for the clouds.
+            fake.set(router.READY, _this())
+            s.app.refresh_nodes()
+            await s.until(lambda: s.app.router.state == router.READY)
         finally:
             internet.set()
         await s.ready()
-        assert s.app.table.router_node == NODE
+        assert s.app.table.router_node is None
 
     dashboard_test(tmp_path, monkeypatch, steps)
 

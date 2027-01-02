@@ -77,7 +77,7 @@ def deployed_node(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(deployment, "stop_node", lambda *a, **k: node.calls.append(("stop", *a)))
     monkeypatch.setattr(deployment, "start_node", lambda *a, **k: node.calls.append(("start", *a)))
     monkeypatch.setattr(nodes, "deploy", lambda request: node.calls.append(request))
-    monkeypatch.setattr(nodes.router, "release", lambda _: node.calls.append("release"))
+    monkeypatch.setattr(nodes.router, "release", lambda *_, **__: node.calls.append("release"))
     return node
 
 
