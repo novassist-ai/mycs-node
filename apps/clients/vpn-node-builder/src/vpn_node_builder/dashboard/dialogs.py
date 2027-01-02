@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from textual import on, work
@@ -185,16 +185,36 @@ class ChoiceDialog(Dialog[str]):
 class VpnUserDialog(Dialog[tuple[str, str]]):
     """Ask for the name and the password of a VPN user."""
 
-    def __init__(self) -> None:
-        super().__init__("Download VPN configuration")
+    def __init__(
+        self,
+        title: str = "Download VPN configuration",
+        hint: str = "",
+        *,
+        yes: str = "Download",
+        users: Mapping[str, str] | None = None,
+    ) -> None:
+        """``users`` are names and passwords that the user can select."""
+        super().__init__(title, hint)
+        self._yes = yes
+        self._users = dict(users or {})
 
     def compose_form(self) -> ComposeResult:
+        if self._users:
+            names = [(name, name) for name in self._users]
+            yield Select(names, prompt="Select a user, or type the name and password", id="users")
         yield Input(placeholder="VPN user name", id="user")
         yield Input(placeholder="VPN password", password=True, id="password")
 
     def compose_buttons(self) -> ComposeResult:
-        yield Button("Download", id="yes", variant="primary", disabled=True)
+        yield Button(self._yes, id="yes", variant="primary", disabled=True)
         yield from super().compose_buttons()
+
+    @on(Select.Changed, "#users")
+    def _user_selected(self, event: Select.Changed) -> None:
+        if not event.select.is_blank():
+            name = str(event.value)
+            self.query_one("#user", Input).value = name
+            self.query_one("#password", Input).value = self._users[name]
 
     def _values(self) -> tuple[str, str]:
         user = self.query_one("#user", Input).value.strip()

@@ -22,6 +22,7 @@ class NodeTable(DataTable[str | Text]):
         super().__init__(id=id, cursor_type="row")
         self.border_title = "Nodes deployed to the cloud"
         self.records: dict[NodeTarget, NodeRecord] = {}
+        self.router_node: NodeTarget | None = None  # The router is connected to this node.
 
     def on_mount(self) -> None:
         self.add_columns("Node", "Cloud", "Region", "Address", "Status", "Version")
@@ -40,6 +41,8 @@ class NodeTable(DataTable[str | Text]):
             problem = node.error or node.state == "unknown"
             style = _PROBLEM_STYLE if problem else _STATE_STYLES.get(node.state, "")
             status = Text(node.status, style=style)
+            if target_of(node) == self.router_node:
+                status.append(", router", style="cyan")
             cells = (node.node_type, node.cloud, node.region, node.address, status, node.version)
             self.add_row(*(cell if isinstance(cell, Text) else Text(cell or "-") for cell in cells))
         if selected in self.records:

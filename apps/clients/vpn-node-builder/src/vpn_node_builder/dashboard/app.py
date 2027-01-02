@@ -51,6 +51,8 @@ from vpn_node_builder.dashboard.actions import (
     NODE_ACTIONS,
     Action,
     new_node_problem,
+    router_node_problem,
+    router_problem,
     unavailable_reason,
 )
 from vpn_node_builder.dashboard.dialogs import (
@@ -63,6 +65,7 @@ from vpn_node_builder.dashboard.dialogs import (
 )
 from vpn_node_builder.dashboard.node_table import NodeTable
 from vpn_node_builder.dashboard.output_pane import OutputPane
+from vpn_node_builder.dashboard.router_dialog import RouterDialog
 from vpn_node_builder.dashboard.settings_dialogs import CredentialsDialog, SettingsDialog
 from vpn_node_builder.operations import (
     destroy,
@@ -70,6 +73,7 @@ from vpn_node_builder.operations import (
     init,
     nodes,
     regions,
+    router,
     settings,
     tunnel,
     vpn_config,
@@ -78,6 +82,8 @@ from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
 from vpn_node_builder.operations.node_address import address_problem
 from vpn_node_builder.operations.target import NodeTarget, command_line
+from vpn_node_builder.router.config import RouterSettings
+from vpn_node_builder.router.ssh import HostKey
 from vpn_node_builder.terraform.backend import state_bucket_name, state_suffix
 
 
@@ -134,6 +140,7 @@ class Dashboard(App[None]):
         self.cwd = Path.cwd()
         self.workspace: WorkspaceContext | None = None
         self.environ: dict[str, str] = {}
+        self.router: router.RouterStatus | None = None
         self.busy = False
         self.trace_output = False
         self.last_result = ""
@@ -314,7 +321,25 @@ class Dashboard(App[None]):
             except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
                 problem = error_text(exc).splitlines()[0]
                 self._from_thread(self._status_is_unknown)
+            # The router can need some seconds. The nodes are already on the screen.
+            self._from_thread(self._show_router, self._router_status(workspace))
         self._from_thread(self._refresh_ended, problem)
+
+    def _router_status(self, workspace: WorkspaceContext) -> router.RouterStatus | None:
+        """Read the status of the router. A problem must not stop the dashboard."""
+        try:
+            return router.read_status(workspace)
+        except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
+            settings = self.router.address if self.router else "?"
+            return router.RouterStatus(settings, "unknown", problem=error_text(exc))
+
+    def _show_router(self, status: router.RouterStatus | None) -> None:
+        self.router = status
+        self.table.router_node = next(
+            (target for target in self.table.records if status and status.is_active(target)), None
+        )
+        self.table.show(list(self.table.records.values()))
+        self._show_actions()
 
     def _from_thread(self, callback: Callable[..., Any], *args: Any) -> None:
         if self.is_running:
@@ -351,11 +376,18 @@ class Dashboard(App[None]):
 
     @on(DataTable.RowHighlighted, "#nodes")
     def _show_actions(self) -> None:
-        self.actions.show(self._selected_node(), self._unavailable_reason)
+        status = f"{self.router.address}: {self.router.summary}" if self.router else ""
+        self.actions.show(self._selected_node(), self._unavailable_reason, status)
 
     def _unavailable_reason(self, action: Action) -> str | None:
         """Tell why ``action`` is not possible for the selected node or the workspace."""
         node = self._selected_node()
+        if action.id in {"router_vpn", "router_connect"}:
+            return router_node_problem(action, node, self.router) if node else None
+        if action.id.startswith("router"):
+            return router_problem(
+                action, self.router, list(self.table.records.values()), self.environ
+            )
         if action in NODE_ACTIONS:
             return unavailable_reason(action, node, self.environ) if node else None
         # Without the configuration files, the action offers to make them.
@@ -573,6 +605,148 @@ class Dashboard(App[None]):
             )
 
         self.push_screen(ChoiceDialog("Tunnel type", TUNNEL_TYPES, yes="Start"), closed)
+
+    # --- Router ---
+
+    def _do_router(self) -> None:
+        assert self.workspace is not None
+        saved = router.load_settings(self.workspace)
+
+        def closed(result: tuple[RouterSettings, str] | None) -> None:
+            if result is None:
+                return
+            settings, password = result
+            self._run(
+                f"examine the router {settings.address}",
+                self._command("router", options=[settings.address]),
+                lambda: router.check_host_key(settings),
+                done=lambda found: self._approve_host_key(settings, password, *found),
+            )
+
+        self.push_screen(RouterDialog(saved, self.router), closed)
+
+    def _approve_host_key(
+        self, settings: RouterSettings, password: str, key: HostKey, is_new: bool
+    ) -> None:
+        def set_up(accepted: bool | None) -> None:
+            if accepted:
+                self._run(
+                    f"set up the router {settings.address}",
+                    self._command("router", options=[settings.address]),
+                    lambda: router.setup(settings, key, password),
+                    done=self._router_set_up,
+                )
+
+        if not is_new:
+            set_up(True)
+            return
+        self.push_screen(
+            ConfirmDialog(
+                f"The router at {settings.address} has this host key:\n\n  {key.fingerprint}\n\n"
+                "Continue only if this is your router. vpnb sends it the root password.",
+                yes="This is my router",
+            ),
+            set_up,
+        )
+
+    def _router_set_up(self, status: router.RouterStatus) -> None:
+        if status.state != router.RESTART:
+            self.notify(f"The router is {status.state}.")
+            return
+        self.push_screen(
+            ConfirmDialog(
+                "The packages are installed. The router must restart before it can make a "
+                "tunnel. All devices lose their connection for some minutes.",
+                yes="Restart the router",
+                no="Not now",
+            ),
+            lambda yes: self._run(
+                "restart the router",
+                self._command("router", options=[status.address, "--restart"]),
+                router.restart,
+                done=self._router_set_up,
+            )
+            if yes
+            else None,
+        )
+
+    def _do_router_status(self) -> None:
+        self._run("router status", self._command("router_status"), router.show_status)
+
+    def _do_router_disconnect(self) -> None:
+        self._run(
+            "disconnect the router", self._command("router_disconnect"), router.disconnect
+        )
+
+    def _do_router_remove(self) -> None:
+        assert self.router is not None
+        force = self.router.state in {router.NOT_REACHABLE, router.SIGN_IN_FAILED}
+        text = (
+            f"vpnb cannot sign in to the router {self.router.address} ({self.router.state}). "
+            "vpnb can forget it, but its settings and the VPN keys of your nodes stay on the "
+            "router."
+            if force
+            else f"This removes the VPN of all nodes, the settings and the SSH key of vpnb from "
+            f"the router {self.router.address}. The LAN uses the normal connection. The installed "
+            "packages stay."
+        )
+        self.push_screen(
+            ConfirmDialog(text, yes="Forget the router" if force else "Remove"),
+            lambda yes: self._run(
+                "remove the router",
+                self._command("router_remove", options=["--force"] if force else []),
+                lambda: router.remove(force=force),
+            )
+            if yes
+            else None,
+        )
+
+    def _do_router_vpn(self, target: NodeTarget) -> None:
+        def closed(result: tuple[str, str] | None) -> None:
+            if result is None:
+                return
+            user, password = result
+            self._run(
+                f"configure the router for {target.label}",
+                self._command("router_vpn", target, ["-u", user]),
+                lambda: router.configure(target, user=user, password=password),
+            )
+
+        self.push_screen(
+            VpnUserDialog(
+                f"Router VPN: {target.label}",
+                "Use a VPN user that only the router has. Then you can delete this user if you "
+                "lose the router.",
+                yes="Configure",
+                users=router.vpn_users(self.environ),
+            ),
+            closed,
+        )
+
+    def _do_router_connect(self, target: NodeTarget) -> None:
+        assert self.router is not None
+        previous = (
+            f"The router disconnects from {self.router.active_label}.\n\n"
+            if self.router.active
+            else ""
+        )
+        self.push_screen(
+            ConfirmDialog(
+                f"All devices in the LAN of the router will use {target.label}.\n\n{previous}"
+                "- While the router is connected, the node does not stop when it is idle. This "
+                "can cost money.\n"
+                "- If the tunnel stops, the LAN has no internet connection until the tunnel "
+                "starts again or you disconnect the router.",
+                yes="Connect",
+            ),
+            lambda yes: self._run(
+                f"connect the router to {target.label}",
+                self._command("router_connect", target),
+                lambda: router.connect(target),
+            )
+            if yes
+            else None,
+        )
 
     def _do_stop(self, target: NodeTarget) -> None:
         self._run_simple("stop", target, nodes.stop)

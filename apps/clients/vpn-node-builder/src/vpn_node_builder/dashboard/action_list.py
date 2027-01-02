@@ -28,20 +28,27 @@ class ActionList(OptionList):
     def __init__(self, *, id: str) -> None:
         super().__init__(id=id)
         self.border_title = "Actions"
-        self._reasons: dict[int, str] = {}  # The line number, and why it is gray.
+        # The line number, and why it is gray or the full text of a long line.
+        self._tooltips: dict[int, str] = {}
 
-    def show(self, node: NodeRecord | None, reason_of: Callable[[Action], str | None]) -> None:
+    def show(
+        self,
+        node: NodeRecord | None,
+        reason_of: Callable[[Action], str | None],
+        router: str = "",
+    ) -> None:
         """Show the actions. Keep the selected action if it is still possible.
 
         ``reason_of`` tells why an action is not possible, or returns None.
+        ``router`` is the address and the status of the router, if there is one.
         """
         options: list[Option] = []
-        self._reasons.clear()
+        self._tooltips.clear()
 
         def add(action: Action, name: str) -> None:
             reason = reason_of(action)
             if reason:
-                self._reasons[len(options)] = f"Not possible: {reason}."
+                self._tooltips[len(options)] = f"Not possible: {reason}."
             options.append(Option(f"  {name}", id=action.id, disabled=bool(reason)))
 
         if node:
@@ -51,7 +58,11 @@ class ActionList(OptionList):
                 add(action, "Deploy again" if again else action.label)
         options.append(_heading("Workspace"))
         for action in WORKSPACE_ACTIONS:
-            add(action, action.label)
+            if action.id == "router" and router:
+                self._tooltips[len(options)] = f"Router {router}"
+                add(action, f"Router {router}")
+            else:
+                add(action, action.label)
 
         old = self.highlighted_option
         self.set_options(options)
@@ -60,7 +71,7 @@ class ActionList(OptionList):
                 self.highlighted = index
 
     def on_mouse_move(self, event: MouseMove) -> None:
-        self.tooltip = self._reasons.get(event.style.meta.get("option", -1))
+        self.tooltip = self._tooltips.get(event.style.meta.get("option", -1))
 
 
 def _heading(text: str) -> Option:

@@ -32,6 +32,8 @@ from vpn_node_builder.operations.target import NodeTarget
 
 COOKBOOK = Path(__file__).resolve().parents[4] / "cloud" / "cookbook"
 NODE = NodeTarget("sandbox", "aws", "us-east-1")
+# These are gray in a project that has no router.
+ROUTER_ACTIONS = {"router_status", "router_disconnect", "router_remove"}
 
 
 class Session:
@@ -483,7 +485,7 @@ def test_a_new_node_needs_a_permanent_address(tmp_path, monkeypatch) -> None:
 def test_a_failed_deployment_needs_a_permanent_address(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         await s.ready()
-        assert _disabled(s) == {"new", "plan", "deploy"}
+        assert _disabled(s) - ROUTER_ACTIONS == {"new", "plan", "deploy"}
 
     def prepare(project: Path) -> None:
         _remove_address(project)
