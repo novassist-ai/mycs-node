@@ -160,6 +160,10 @@ keeps only the connection data, and the nodes to remove when the router answers 
 | `/etc/swanctl/conf.d/vpnb-*.conf` | One connection for each node |
 | Service `vpnb` | Starts the tunnel again after a restart of the router or the node |
 
+Linux deletes the route in table 7667 together with the last address of `vpnb0`, when a tunnel
+stops. Thus, each start of a tunnel adds the route again. A `ping` from the router through
+`vpnb0` also operates without this route, and does not show that the LAN has a connection.
+
 Rules 500 to 502 and the redirect exist only while the router is connected. All names start with
 `vpnb`, and `cmd_remove` deletes them.
 

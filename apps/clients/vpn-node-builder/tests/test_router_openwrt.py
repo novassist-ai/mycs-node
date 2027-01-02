@@ -48,9 +48,30 @@ class Router:
         self.address = self._docker(
             "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", self.name
         )
+        self._install_ip()
         script = Path(__file__).with_name("openwrt") / "prepare.sh"
         self._docker("exec", "-i", self.name, "sh", "-s", self.address, text=script.read_text())
         self.wait_for("pidof dropbear && ip -4 addr show eth0 | grep -q 'inet '")
+
+    def _install_ip(self) -> None:
+        """Copy the ``ip`` program of this computer. It replaces the package ``ip-full``."""
+        program = Path(shutil.which("ip") or "/sbin/ip").resolve()
+        libraries = subprocess.run(
+            ["ldd", str(program)], check=True, capture_output=True, text=True
+        ).stdout
+        files = [program, *(Path(w) for w in libraries.split() if w.startswith("/"))]
+        self._docker("exec", self.name, "mkdir", "-p", "/usr/fake/lib")
+        for file in files:
+            self._docker("cp", "-L", str(file), f"{self.name}:/usr/fake/lib/{file.name}")
+        loader = next(file.name for file in files if file.name.startswith("ld-"))
+        command = f"/usr/fake/lib/{loader} --library-path /usr/fake/lib /usr/fake/lib/ip"
+        self.sh(f"printf '#!/bin/sh\\nexec {command} \"$@\"\\n' > /usr/sbin/ip")
+        self.sh("chmod +x /usr/sbin/ip")
+        assert "iproute2" in self.sh("/usr/sbin/ip -V")
+
+    def lan_route(self) -> str:
+        """Return the way of the traffic of a LAN device to the internet."""
+        return self.sh("ip route get 1.1.1.1 from 172.17.99.9 iif eth0 2>&1")
 
     @staticmethod
     def _docker(*args: str, text: str | None = None, check: bool = True) -> str:
@@ -154,6 +175,8 @@ def test_full_life_of_a_router(
     router.show_status()
     checks = capsys.readouterr().out
     print(checks)
+    assert "Route into the tunnel: ok" in checks
+    assert "DNS through the tunnel, 172.16.31.253: ok" in checks
     assert "1300 bytes: ok" in checks
     assert "Firewall, address of the tunnel: ok" in checks
     assert "Firewall, DNS of the LAN: ok" in checks
@@ -173,7 +196,9 @@ def test_full_life_of_a_router(
     assert "501:" in device.rules()
     assert router.read_status(workspace).is_active(EAST)
 
+    # Also after a change of the node. The first tunnel took the route with it.
     router.connect(WEST)
+    assert "dev vpnb0" in device.lan_route()
     status = router.read_status(workspace)
     assert status.is_active(WEST) and not status.is_active(EAST)
 
@@ -184,10 +209,19 @@ def test_full_life_of_a_router(
     assert router.read_status(workspace).state == router.READY
     assert "501:" not in device.rules() and "502:" not in device.rules()
     device.sh("rm /usr/fake/no-answer")
+    assert "vpnb0" not in device.lan_route()
+
+    # A DNS server that does not answer must not stop the LAN.
+    device.sh("touch /usr/fake/no-dns")
+    router.connect(WEST)
+    assert "1.1.1.1" == device.sh("uci get firewall.vpnb_dns.dest_ip")
+    device.sh("rm /usr/fake/no-dns")
 
     # Disconnect also removes the LAN rules that the network service leaves.
     router.connect(EAST)
     device.sh("ip rule add unreachable from 10.9.9.0/24 priority 502")
+    assert "dev vpnb0" in device.lan_route()
+    assert device.sh("uci get firewall.vpnb_dns.dest_ip") == "172.16.31.253"
     router.disconnect()
     assert "501:" not in device.rules() and "502:" not in device.rules()
 

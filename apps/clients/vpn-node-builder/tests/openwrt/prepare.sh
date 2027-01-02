@@ -16,16 +16,29 @@ case "$1" in
   --initiate)
     [ ! -f /usr/fake/no-answer ] || { echo "establishing connection failed"; exit 1; }
     name "$@" > /usr/fake/up
-    PLUTO_VERB=up-client PLUTO_MY_SOURCEIP4_1=192.168.111.1 PLUTO_DNS4_1=172.16.31.253 \
-      /etc/vpnb/updown ;;
+    # strongSwan controls the address. Its "resolve" plugin, and not "updown", gets the DNS server.
+    ip address add 192.168.111.1/32 dev vpnb0 2>/dev/null
+    resolv=$(sed -n 's/^ *file = //p' /etc/strongswan.d/vpnb.conf)
+    echo "nameserver 172.16.31.253   # by strongSwan" > "${resolv:-/etc/resolv.conf}"
+    PLUTO_VERB=up-client PLUTO_MY_SOURCEIP4_1=192.168.111.1 /etc/vpnb/updown ;;
   --list-sas) [ "$(cat /usr/fake/up 2>/dev/null)" = "$(name "$@")" ] && echo "INSTALLED" ;;
-  --terminate) [ "$(cat /usr/fake/up 2>/dev/null)" = "$(name "$@")" ] && rm -f /usr/fake/up ;;
+  --terminate) [ "$(cat /usr/fake/up 2>/dev/null)" = "$(name "$@")" ] && {
+      rm -f /usr/fake/up
+      # Linux then also deletes the routes of the interface.
+      ip address del 192.168.111.1/32 dev vpnb0
+    } ;;
 esac
 END
 cat > /usr/bin/ping <<'END'
 #!/bin/sh
 [ ! -f /usr/fake/no-traffic ]
 END
+rm -f /usr/bin/nslookup
+cat > /usr/bin/nslookup <<'END'
+#!/bin/sh
+[ ! -f /usr/fake/no-dns ]
+END
+chmod +x /usr/bin/nslookup
 for service in swanctl ipsec; do
   cat > /etc/init.d/$service <<END
 #!/bin/sh /etc/rc.common

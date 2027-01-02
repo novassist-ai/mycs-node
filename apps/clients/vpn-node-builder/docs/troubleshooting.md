@@ -115,10 +115,12 @@ Select **Show the router status**, or run `vpnb show-router`. While the router i
 also examines the tunnel, the route of a LAN device, the DNS server and the firewall. Find the
 first line with `FAILED` or `MISSING`:
 
+- **Route into the tunnel**: Disconnect the router, and connect it again.
 - **Internet through the tunnel, 56 bytes**: The node does not send the traffic to the internet.
 - **Internet through the tunnel, 1300 bytes**: Only small packets go through. See
   [this section](#the-tunnel-starts-but-large-pages-do-not-load).
-- **DNS server**: The node does not answer DNS queries.
+- **DNS through the tunnel**: The DNS server does not answer. Connect the router again. If the
+  server of the node does not answer, the LAN then uses 1.1.1.1 through the tunnel.
 - **Firewall**: Disconnect the router, and set up the router again.
 
 If all lines are `ok`, turn off the VPN and the private DNS settings of the LAN device.

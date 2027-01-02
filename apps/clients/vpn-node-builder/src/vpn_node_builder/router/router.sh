@@ -129,6 +129,8 @@ cmd_check() {
   [ -n "$active" ] || { say "The router is not connected to a node."; return 0; }
   lan=$(cat "$VPNB_DIR/lan")
   swanctl --list-sas --ike "$active" 2>/dev/null | grep -E 'ESTABLISHED|established|INSTALLED| in | out '
+  if has_route; then result=ok; else result=MISSING; fi
+  say "Route into the tunnel: $result"
   say "Tunnel address: $(ip -4 address show dev $DEVICE 2>/dev/null | awk '$1 == "inet" { printf "%s ", $2 }')"
   for size in 56 1300; do
     if ping -c 2 -W 4 -s $size -I "$DEVICE" 1.1.1.1 >/dev/null 2>&1; then result=ok; else result=FAILED; fi
@@ -140,11 +142,9 @@ cmd_check() {
     say "Route of the LAN device $client: $(ip route get 1.1.1.1 from "$client" iif "$(lan_device)" 2>&1 | head -n 1)"
   fi
   dns=$(lan_dns)
-  # The router itself does not use the tunnel. Thus, it needs a rule for this test.
-  [ -z "$dns" ] || ip rule add to "$dns" lookup $TABLE priority 498 2>/dev/null
-  if [ -n "$dns" ] && nslookup example.com "$dns" >/dev/null 2>&1; then result=ok; else result=FAILED; fi
-  [ -z "$dns" ] || ip rule del to "$dns" lookup $TABLE priority 498 2>/dev/null
-  say "DNS server ${dns:-(none)}: $result"
+  say "DNS server of the node: $(node_dns | grep . || echo "(none, the LAN uses $DEFAULT_DNS)")"
+  if [ -n "$dns" ] && has_route && dns_answers "$dns"; then result=ok; else result=FAILED; fi
+  say "DNS through the tunnel, ${dns:-(none)}: $result"
 
   rules=$(iptables-save 2>/dev/null; nft list ruleset 2>/dev/null)
   echo "$rules" | grep -iE "masquerade" | grep -qE "vpnb" && result=ok || result=MISSING
@@ -241,6 +241,68 @@ cmd_packages() {
   install_packages
 }
 
+# An earlier vpnb let strongSwan change the DNS settings of the router itself.
+repair_resolv_conf() {
+  file=/etc/resolv.conf
+  [ -f "$file" ] && [ ! -L "$file" ] || return 0
+  sed -i '/# by strongSwan/d' "$file"
+  # This is a link in OpenWrt, but strongSwan replaced it with a file.
+  ! cmp -s "$file" /tmp/resolv.conf || ln -sf /tmp/resolv.conf "$file"
+}
+
+# Write the files that strongSwan needs. Restart it if its options changed.
+write_strongswan_options() {
+  mkdir -p /etc/strongswan.d "$VPNB_RUN"
+  # The "resolve" plugin gets the DNS server of the node. By default, it puts the server in
+  # /etc/resolv.conf. The "updown" plugin gets it only if there is no "resolve" plugin.
+  cat > "$STRONGSWAN_OPTIONS.new" <<END
+charon {
+  install_virtual_ip_on = $DEVICE
+  plugins {
+    resolve {
+      file = $VPNB_RUN/resolv.conf
+      resolvconf {
+        path = /nonexistent
+      }
+    }
+    updown {
+      dns_handler = yes
+    }
+  }
+}
+END
+  # Linux deletes the routes of an interface together with its last address. Thus, each start
+  # of the tunnel must add the route again.
+  cat > "$VPNB_DIR/updown" <<END
+#!/bin/sh
+# strongSwan runs this when the tunnel starts and stops.
+case "\$PLUTO_VERB" in
+  up-client)
+    mkdir -p $VPNB_RUN
+    [ -z "\$PLUTO_DNS4_1" ] || echo "\$PLUTO_DNS4_1" > $VPNB_RUN/dns
+    if [ -n "\$PLUTO_MY_SOURCEIP4_1" ]; then
+      ip address replace "\$PLUTO_MY_SOURCEIP4_1/32" dev $DEVICE
+      # The firewall must not use the address of a previous tunnel.
+      for old in \$(ip -4 address show dev $DEVICE | awk '\$1 == "inet" { print \$2 }'); do
+        [ "\$old" = "\$PLUTO_MY_SOURCEIP4_1/32" ] || ip address del "\$old" dev $DEVICE
+      done
+    fi
+    ip route replace default dev $DEVICE table $TABLE
+    ;;
+esac 2>/dev/null
+exit 0
+END
+  chmod 755 "$VPNB_DIR/updown"
+  if cmp -s "$STRONGSWAN_OPTIONS.new" "$STRONGSWAN_OPTIONS"; then
+    rm -f "$STRONGSWAN_OPTIONS.new"
+    return
+  fi
+  mv "$STRONGSWAN_OPTIONS.new" "$STRONGSWAN_OPTIONS"
+  /etc/init.d/swanctl restart >/dev/null 2>&1
+  sleep 2
+  repair_resolv_conf
+}
+
 # cmd_setup <LAN network>
 cmd_setup() {
   lan=$1
@@ -258,31 +320,7 @@ cmd_setup() {
   fi
   printf '%s\n' "$lan" > "$VPNB_DIR/lan"
 
-  cat > "$STRONGSWAN_OPTIONS" <<END
-charon {
-  install_virtual_ip_on = $DEVICE
-  plugins {
-    updown {
-      dns_handler = yes
-    }
-  }
-}
-END
-  cat > "$VPNB_DIR/updown" <<END
-#!/bin/sh
-# strongSwan runs this when the tunnel starts and stops.
-case "\$PLUTO_VERB" in
-  up-client)
-    mkdir -p $VPNB_RUN
-    echo "\$PLUTO_DNS4_1" > $VPNB_RUN/dns
-    [ -z "\$PLUTO_MY_SOURCEIP4_1" ] || ip address replace "\$PLUTO_MY_SOURCEIP4_1/32" dev $DEVICE
-    ;;
-  down-client)
-    [ -z "\$PLUTO_MY_SOURCEIP4_1" ] || ip address del "\$PLUTO_MY_SOURCEIP4_1/32" dev $DEVICE
-    ;;
-esac 2>/dev/null
-exit 0
-END
+  write_strongswan_options
   cat > "$VPNB_SERVICE" <<END
 #!/bin/sh /etc/rc.common
 # Keeps the router connected to the VPN node that the user selected in vpnb.
@@ -295,7 +333,7 @@ start_service() {
   procd_close_instance
 }
 END
-  chmod 755 "$VPNB_DIR/updown" "$VPNB_SERVICE"
+  chmod 755 "$VPNB_SERVICE"
 
   uci batch >/dev/null <<END || fail "Could not change the network settings."
 set network.$DEVICE=interface
@@ -391,10 +429,33 @@ initiate() {
   swanctl --list-conns 2>/dev/null | grep -q "^$1:" \
     || { say "strongSwan did not load the connection."; return 1; }
   swanctl --initiate --child "$1" --timeout 40 2>&1 | tail -n 15
-  is_up "$1"
+  is_up "$1" || return 1
+  add_route
+  return 0
 }
 
 terminate() { swanctl --terminate --ike "$1" --force --timeout 5 >/dev/null 2>&1; }
+
+has_route() { [ -n "$(ip route show table $TABLE 2>/dev/null | grep "^default dev $DEVICE")" ]; }
+
+# The LAN traffic needs this route. See write_strongswan_options.
+add_route() { has_route || ip route replace default dev "$DEVICE" table $TABLE 2>/dev/null; }
+
+# Print the DNS server that the node gave.
+node_dns() {
+  cat "$VPNB_RUN/dns" 2>/dev/null && return
+  sed -n 's/^nameserver \([0-9.]*\) .*/\1/p' "$VPNB_RUN/resolv.conf" 2>/dev/null | head -n 1
+}
+
+# True if the DNS server $1 answers through the tunnel.
+dns_answers() {
+  # The router itself does not use the tunnel. Thus, it needs a rule for this test.
+  ip rule add to "$1" lookup $TABLE priority 498 2>/dev/null
+  nslookup example.com "$1" >/dev/null 2>&1
+  code=$?
+  ip rule del to "$1" lookup $TABLE priority 498 2>/dev/null
+  return $code
+}
 
 has_traffic() {
   for address in 1.1.1.1 8.8.8.8; do
@@ -406,7 +467,11 @@ has_traffic() {
 # Send the LAN traffic only through the tunnel. Without a tunnel, rule 502 stops it.
 route_lan() {
   lan=$(cat "$VPNB_DIR/lan")
-  dns=$(cat "$VPNB_RUN/dns" 2>/dev/null)
+  dns=$(node_dns)
+  if [ -n "$dns" ] && ! dns_answers "$dns"; then
+    say "The DNS server of the node ($dns) does not answer. The LAN uses $DEFAULT_DNS through the tunnel."
+    dns=
+  fi
   [ -n "$dns" ] || dns=$DEFAULT_DNS
   for type in rule rule6; do
     uci batch >/dev/null <<END
@@ -445,6 +510,8 @@ END
     /etc/init.d/network reload >/dev/null 2>&1
     wait_for 20 has_lan_rules
   } || return 1
+  add_route
+  has_route || return 1
   forget_connections
   say "DNS server: $dns"
 }
@@ -490,6 +557,8 @@ cmd_connect() {
     say "Disconnecting from the previous node..."
     terminate "$previous"
   fi
+  # A router that an earlier vpnb set up has old files.
+  write_strongswan_options
   rm -f "$VPNB_RUN/dns"
   say "Starting the tunnel..."
   if ! initiate "$node"; then
@@ -521,12 +590,14 @@ cmd_disconnect() {
 
 # The service runs this. It starts the tunnel again after a restart of the router or the node.
 cmd_watch() {
+  mkdir -p "$VPNB_RUN"
   while true; do
     active=$(active_node)
     if [ -n "$active" ] && ! is_up "$active"; then
       logger -t vpnb "starting the tunnel $active"
       initiate "$active" 2>&1 | logger -t vpnb
     fi
+    [ -z "$active" ] || ! is_up "$active" || add_route
     sleep 20
   done
 }
