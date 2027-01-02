@@ -1,15 +1,29 @@
 # Network on the node
 
+[Documents](../README.md) / [VPN node](README.md) / Network on the node
+
 This document tells how the node routes, filters and changes network traffic.
+
+## Table of contents
 
 - [Overview](#overview)
 - [Interfaces](#interfaces)
 - [Basic firewall rules](#basic-firewall-rules)
 - [VPN clients](#vpn-clients)
 - [Connections to other sites](#connections-to-other-sites)
+  - [Sequence of the rules](#sequence-of-the-rules)
 - [Docker](#docker)
 - [Saved rules and subsequent starts](#saved-rules-and-subsequent-starts)
 - [Problems](#problems)
+  - [Examine the full network](#examine-the-full-network)
+  - [The node cannot connect to an internal network of a different site](#the-node-cannot-connect-to-an-internal-network-of-a-different-site)
+  - [VPN clients cannot connect to a different site, but the node can](#vpn-clients-cannot-connect-to-a-different-site-but-the-node-can)
+  - [Docker stops forwarded traffic after a restart](#docker-stops-forwarded-traffic-after-a-restart)
+  - [Internal computers cannot connect to the internet](#internal-computers-cannot-connect-to-the-internet)
+  - [Write the network status to a file](#write-the-network-status-to-a-file)
+  - [Read the logs](#read-the-logs)
+- [Precautions](#precautions)
+- [Related pages](#related-pages)
 
 ## Overview
 
@@ -18,14 +32,14 @@ traffic to the internet, to the internal network, or to a different site.
 
 ```mermaid
 flowchart TB
-  subgraph clients [Road warriors]
-    RW[VPN clients]
+  subgraph clients [VPN clients]
+    RW[Computers and routers]
   end
 
-  subgraph bastion [Bastion router]
+  subgraph bastion [VPN node]
     NET[configure_network<br/>nftables + forwarding]
     RWVPN[configure_openvpn /<br/>configure_strongswan /<br/>configure_wireguard]
-    GW[configure_vpn_gateway<br/>upstream IPsec conn]
+    GW[configure_vpn_gateway<br/>IPsec to peers]
   end
 
   subgraph internal [Internal networks]
@@ -34,11 +48,11 @@ flowchart TB
 
   subgraph external [External]
     INET[Internet]
-    UPGW[Upstream VPN gateway]
-    REMOTE[Remote CIDR behind gateway]
+    UPGW[Peer]
+    REMOTE[Internal network of the other site]
   end
 
-  RW -->|road-warrior VPN| RWVPN
+  RW -->|client VPN| RWVPN
   RWVPN --> NET
   LAN --> NET
   NET --> INET
@@ -53,8 +67,8 @@ depend on each other:
 
 | Section | Function | Document |
 |---------|----------|----------|
-| `vpn` | How clients connect to the node | [Client VPN](vpn-design.md) |
-| `vpn_gateway` | How the node connects to other sites | [VPN gateway](vpn-gateway-design.md) |
+| `vpn` | How clients connect to the node | [Client VPN](client-vpn.md) |
+| `vpn_gateway` | How the node connects to other sites | [VPN gateway](vpn-gateway.md) |
 
 These scripts configure the network:
 
@@ -71,14 +85,14 @@ The shared functions are in `common`. Their names start with `network_`.
 
 ```mermaid
 flowchart LR
-  INET[Internet / VPC edge]
+  INET[Internet]
 
-  subgraph bastion [Bastion]
-    DMZ[DMZ NIC<br/>config_server_dmz_itf_ip]
-    ADM[Admin NIC<br/>config_server_admin_itf_ip]
+  subgraph bastion [VPN node]
+    DMZ[DMZ interface<br/>config_server_dmz_itf_ip]
+    ADM[Admin interface<br/>config_server_admin_itf_ip]
   end
 
-  LAN[Internal LAN<br/>VPC CIDR / global_internal_cidr]
+  LAN[Admin network]
 
   INET <--> DMZ
   ADM <--> LAN
@@ -120,6 +134,8 @@ different site.
 | `inet mycs_filter` | `forward` | Traffic through the node |
 | `ip mycs_nat` | `postrouting` | NAT for traffic that goes out |
 | `ip mycs_mangle` | `forward` | Maximum packet size for IPsec |
+
+All chains accept a packet that has no rule. Thus, the node does not block unknown traffic. The cloud firewall does this. See [Open ports](../architecture/security.md#open-ports).
 
 The basic rules do these functions:
 
@@ -173,7 +189,7 @@ IPsec accepts only packets with the correct source and destination addresses.
 Thus, NAT must not change these packets, or must change them to the correct
 address. The rules for this are at the start of the `postrouting` chain, before
 the usual NAT rule. See
-[Firewall and NAT rules](vpn-gateway-design.md#firewall-and-nat-rules).
+[Firewall and NAT rules](vpn-gateway.md#firewall-and-nat-rules).
 
 strongSwan puts its routes in table 220. The node has a rule that uses this table.
 
@@ -302,7 +318,7 @@ swanctl --list-sas
 ### VPN clients cannot connect to a different site, but the node can
 
 The connection does not include the network of the VPN clients. See
-[VPN clients and other sites](vpn-gateway-design.md#vpn-clients-and-other-sites).
+[VPN clients and other sites](vpn-gateway.md#vpn-clients-and-other-sites).
 
 ### Docker stops forwarded traffic after a restart
 
@@ -343,3 +359,10 @@ ip -4 addr; ip route; ip rule list
   other sites.
 - Do not start the standard `nftables.service`. The node loads its own rules.
 - Run `swanctl` as `root`. Other users get a permission error.
+
+## Related pages
+
+- [Client VPN](client-vpn.md)
+- [VPN gateway](vpn-gateway.md)
+- [DNS on the node](dns.md)
+- [Security](../architecture/security.md)

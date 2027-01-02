@@ -1,6 +1,8 @@
 # Terraform helpers
 
-This package runs Terraform for the `vpnb` commands.
+[Documents](../README.md) / [vpnb](README.md) / Terraform helpers
+
+The package `vpn_node_builder/terraform` runs Terraform for the `vpnb` commands.
 
 | Module | Function |
 |--------|----------|
@@ -11,7 +13,14 @@ This package runs Terraform for the `vpnb` commands.
 | `filters.py` | Removes lines from the console output |
 
 For the names of the nodes and of the state storage, see
-[Design](../../../docs/design.md#names-and-state-storage).
+[Design](design.md#names-and-state-storage).
+
+## Table of contents
+
+- [Terraform command](#terraform-command)
+- [Delete the state storage](#delete-the-state-storage)
+- [Console filters](#console-filters)
+- [Related pages](#related-pages)
 
 ## Terraform command
 
@@ -42,3 +51,9 @@ output.
 
 Add new filters to `filters.py`. Then give them to `run_terraform_tee` in
 `lifecycle.py`.
+
+## Related pages
+
+- [vpnb design](design.md)
+- [Recipes](../cloud/recipes.md)
+- [vpnb development](development.md)

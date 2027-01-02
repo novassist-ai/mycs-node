@@ -4,8 +4,6 @@
 
 Read the [common rules](README.md#common-rules) first. The base for this guide is [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments).
 
-For the Tools SDK, also read its [contributor guide](../../tools-sdk/docs/contributors/getting-started.md).
-
 ## Table of contents
 
 - [Format](#format)

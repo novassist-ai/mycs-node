@@ -1,6 +1,21 @@
-# Design
+# vpnb design
 
-This document tells how `vpnb` is made.
+[Documents](../README.md) / [vpnb](README.md) / vpnb design
+
+This page is the specification of `vpnb`, the command line interface (CLI) that deploys and manages VPN nodes.
+
+## Table of contents
+
+- [Components](#components)
+  - [Path of an operation](#path-of-an-operation)
+- [Recipes and modules are one release](#recipes-and-modules-are-one-release)
+- [Workspace](#workspace)
+- [Names and state storage](#names-and-state-storage)
+- [VPN types](#vpn-types)
+- [Router](#router)
+- [Checks](#checks)
+- [Releases](#releases)
+- [Related pages](#related-pages)
 
 ## Components
 
@@ -46,17 +61,31 @@ directory, its variables and its cloud session. Start a new operation with
 The dashboard runs each operation in a thread, and only one can run at a time. A different
 thread reads the node status. Only the main thread can change the screen.
 
-To add a setting of `build-vars.sh` to the dashboard, add it to `operations/settings.py`.
-`core/control_files.py` writes the two configuration files. It tests the new text with bash
-before it changes a file.
+### Path of an operation
 
-To add a command or an option:
+A command and an action of the dashboard call the same operation:
 
-1. Write the operation in `operations`.
-2. Add the arguments in `commands`, and the usage text in `core/usage.py`.
-3. Add an action in `dashboard/actions.py`, and the method `_do_<id>` in `dashboard/app.py`.
+```mermaid
+flowchart TB
+  C[commands/nodes.py<br/>stop_node] --> O
+  D[dashboard/app.py<br/>_do_stop] -->|in a thread| O[operations/nodes.py<br/>stop]
+  O --> DP[operations/deployment.py<br/>open_deployment]
+  DP --> CO[core<br/>workspace and files]
+  O --> R[operations/router.py<br/>release]
+  O --> CL[cloud/power.py<br/>aws, az or gcloud]
+  O --> OUT[core/output.py<br/>terminal or output pane]
+```
 
-A test makes sure that the dashboard has all commands and options.
+| Rule | Cause |
+|---|---|
+| `commands` and `dashboard` contain no work on a node | The two interfaces must always do the same |
+| `core` does not import `operations` | The parts stay independent |
+| An operation raises `VpnNodeBuilderError` with a message for the user | The command prints the message. The dashboard shows it in the output pane. |
+| Only `dashboard` imports Textual | The direct commands stay fast |
+
+To add a command or a setting, follow [Add a feature](../contributing/add-a-feature.md). A test makes sure that the dashboard has all commands and options.
+
+`core/control_files.py` writes `cloud-creds.sh` and `build-vars.sh`. It tests the new text with Bash before it changes a file.
 
 ## Recipes and modules are one release
 
@@ -143,35 +172,9 @@ WireGuard stays in the recipes and in the node image for other MyCS clients.
 
 ## Router
 
-`operations/router.py` has the operations, and `router/router.sh` does the work on the router.
-For each operation, `vpnb` sends the script through SSH and runs one function of it. Files and
-keys go through the input of SSH. Thus, they are not in a command line.
+`vpnb` can connect an OpenWrt router to an IPsec node. [Router design](../router/design.md) is the specification.
 
-The router keeps the truth in `/etc/vpnb`: the configured nodes and the active node. The project
-keeps only the connection data, and the nodes to remove when the router answers again.
-
-| Part of the router | Use |
-|--------------------|-----|
-| Network `vpnb0` (`proto xfrm`) | The tunnel interface. strongSwan gives it the address |
-| Routing table 7667 | The default route through the tunnel |
-| Rules 500 to 502 for the LAN | Local networks, then table 7667, then `unreachable`. Thus, nothing goes around the tunnel |
-| Firewall zone `vpnb` | NAT for the LAN traffic |
-| Firewall redirect `vpnb-dns` | Sends DNS queries of the LAN to the DNS server of the node |
-| `/etc/swanctl/conf.d/vpnb-*.conf` | One connection for each node |
-| Service `vpnb` | Starts the tunnel again after a restart of the router or the node |
-
-Linux deletes the route in table 7667 together with the last address of `vpnb0`, when a tunnel
-stops. Thus, each start of a tunnel adds the route again. A `ping` from the router through
-`vpnb0` also operates without this route, and does not show that the LAN has a connection.
-
-Rules 500 to 502 and the redirect exist only while the router is connected. All names start with
-`vpnb`, and `cmd_remove` deletes them.
-
-An operation that changes a node calls `router.release` first, because the computer that runs
-Terraform can be behind the tunnel. After a destroy or a rebuild, `router.forget` removes the
-configuration. A router problem shows a caution but does not stop these operations.
-
-The proposals in `router/profile.py` must agree with `configure_strongswan` in the node image.
+Each operation that changes a node must call `router.release` first. After a destroy or a rebuild, it must call `router.forget`.
 
 ## Checks
 
@@ -183,21 +186,11 @@ The proposals in `router/profile.py` must agree with `configure_strongswan` in t
 
 ## Releases
 
-The two workflows build the CLI:
+A merge into `dev` makes a development release, and a merge into `main` makes a production release. [Workflows and releases](../delivery/README.md) is the specification.
 
-| Workflow | Branch | Docker tags | Git tag |
-|----------|--------|-------------|---------|
-| `build-vpn-node-builder-dev.yml` | `dev` | `:dev`, `:X.Y.Z-devN` | `vpnb_X.Y.Z-devN` |
-| `build-vpn-node-builder-prod.yml` | `main` | `:latest`, `:X.Y.Z` | `vpnb_X.Y.Z` |
+## Related pages
 
-- A change to the CLI, the recipes, the modules or the utility programs starts
-  the workflow.
-- A pull request to `dev` builds the image and does a short test. It does not
-  publish the image.
-- A new node image also starts the workflow. The workflow puts the name of the
-  node image in the Docker image.
-- The production workflow also updates the Homebrew formula in
-  [`novassist-ai/homebrew-tap`](https://github.com/novassist-ai/homebrew-tap).
-  For this, the `HOMEBREW_TAP_TOKEN` secret is necessary.
-
-To make a production release, merge `dev` into `main`.
+- [Development](development.md)
+- [Terraform helpers](terraform.md)
+- [Recipes](../cloud/recipes.md)
+- [Router design](../router/design.md)

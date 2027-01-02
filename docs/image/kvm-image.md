@@ -1,17 +1,24 @@
 # KVM image build
 
-This document tells how to build a node image for KVM. OpenStack, CloudStack and
+[Documents](../README.md) / [Node image](README.md) / KVM image build
+
+This page tells how to build a node image for KVM. OpenStack, CloudStack and
 Proxmox can use this image. The image has the `qcow2` format.
 
 The images for AWS, Azure, Google and OVHcloud do not use this build. See
-[Node image build](build-design.md).
+[Node image build](build.md).
+
+## Table of contents
 
 - [Computers that can build the image](#computers-that-can-build-the-image)
 - [Prepare your computer](#prepare-your-computer)
+  - [macOS](#macos)
+  - [Linux](#linux)
 - [Build the image](#build-the-image)
 - [Start the image in UTM](#start-the-image-in-utm)
 - [Publish the image](#publish-the-image)
 - [GitHub Actions](#github-actions)
+- [Related pages](#related-pages)
 
 ## Computers that can build the image
 
@@ -31,7 +38,6 @@ By default, the script builds an image for the processor of your computer.
 
 ```bash
 brew install packer qemu xorriso jq gh
-# Authenticate GitHub CLI for release downloads:
 gh auth login
 ```
 
@@ -43,11 +49,9 @@ The script finds the firmware files of QEMU automatically.
 sudo apt-get update
 sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils qemu-efi-aarch64 \
   packer xorriso jq curl git
-# Install gh from GitHub’s apt repo or download a release binary.
-# Ensure your user can access /dev/kvm (group `kvm`).
 ```
 
-Your user must be in the group `kvm`.
+Also install the [GitHub CLI](https://cli.github.com/), and run `gh auth login`. Your user must be in the group `kvm`.
 
 If you have a Mac and Linux is necessary, make an Ubuntu VM in UTM. Then build the
 image in this VM.
@@ -59,9 +63,9 @@ cd image
 ./build/build-qcow2-image.sh [IMAGE_VERSION] [ARCH]
 
 # Examples
-./build/build-qcow2-image.sh dev              # host arch
-./build/build-qcow2-image.sh 0.1.0 arm64      # explicit arm64
-./build/build-qcow2-image.sh 0.1.0 amd64      # explicit amd64 (must match host unless TCG)
+./build/build-qcow2-image.sh dev              # The processor of your computer
+./build/build-qcow2-image.sh 0.1.0 arm64      # arm64
+./build/build-qcow2-image.sh 0.1.0 amd64      # amd64
 ```
 
 The script does these steps:
@@ -130,3 +134,9 @@ The two node image workflows also build and publish the KVM image.
 - The development workflow deletes the old development images. The production
   workflow keeps all images.
 - The two workflows use the `DEV_AWS_*` secrets to publish KVM images.
+
+## Related pages
+
+- [Node image](README.md)
+- [Image build](build.md)
+- [Test deployments](../cloud/test-deployments.md)

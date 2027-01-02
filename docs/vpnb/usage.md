@@ -1,14 +1,37 @@
 # Usage
 
-This document tells you how to use `vpnb`. To install it, see
-[Installation](installation.md).
+[Documents](../README.md) / [vpnb](README.md) / Usage
+
+This page tells you how to use `vpnb`. To install it, see [Installation](installation.md).
+
+## Table of contents
 
 - [Usual procedure](#usual-procedure)
 - [Configuration files](#configuration-files)
+  - [`cloud-creds.sh`](#cloud-credssh)
+  - [`build-vars.sh`](#build-varssh)
+  - [Node address](#node-address)
+  - [VPN types](#vpn-types)
 - [Workspace name](#workspace-name)
+  - [State storage](#state-storage)
 - [Dashboard](#dashboard)
+  - [Settings](#settings)
+  - [Failed deployments](#failed-deployments)
+  - [Operations](#operations)
 - [Router](#router)
 - [Commands](#commands)
+  - [`init`](#init)
+  - [`doctor`](#doctor)
+  - [`show-regions`](#show-regions)
+  - [`deploy-node`](#deploy-node)
+  - [`show-nodes`](#show-nodes)
+  - [`start-node`, `stop-node` and `ssh-node`](#start-node-stop-node-and-ssh-node)
+  - [`download-vpn-config`](#download-vpn-config)
+  - [`start-tunnel`](#start-tunnel)
+  - [`reinit-node`](#reinit-node)
+  - [`destroy-node`](#destroy-node)
+  - [`destroy-all`](#destroy-all)
+- [Related pages](#related-pages)
 
 ## Usual procedure
 
@@ -143,9 +166,9 @@ To use a different name, set `VPNB_WORKSPACE_NAME`.
 > **Caution:** Do not change the workspace name after you deploy a node. `vpnb`
 > cannot find the state of the node with a different name.
 
-Two projects in the same cloud account must have different names. If a different project with the
-same name already has a node of the same type in the region, `deploy-node` and `destroy-node`
-stop, and they do not change that node. Set a different `VPNB_WORKSPACE_NAME` in the
+Two projects in the same cloud account must have different names. Sometimes a different project with
+the same name already has a node of the same type in the region. Then `deploy-node` and
+`destroy-node` stop, and they do not change that node. Set a different `VPNB_WORKSPACE_NAME` in the
 `build-vars.sh` of the new project. A unique ending of the bucket name is not sufficient, because
 the cloud resources also use the workspace name.
 
@@ -240,8 +263,8 @@ destroy all nodes, you must type the workspace name.
   default HTTPS and SSH ports, and accept only ports from 1024 to 65535.
 
 `vpnb` changes only the lines of the values that you change. It keeps your comments and all
-other lines. It cannot change a line that also does something else, for example a line that sets
-two variables, or a value with more than one line. Then it shows an error and does not change the
+other lines. It cannot change a line that sets two variables, or a value with more than
+one line. Then it shows an error and does not change the
 file. Use a text editor for these lines.
 
 ### Failed deployments
@@ -272,72 +295,7 @@ With the Docker launcher, only one `vpnb` can run at a time, because each one us
 
 ## Router
 
-`vpnb` can connect the LAN of a router to an IPsec node. Then all devices in the LAN use the VPN
-without a VPN client. Each project can have one router.
-
-The router must use OpenWrt, for example a GL.iNet router, and have SSH with the user `root`.
-Other Linux routers and OpenVPN nodes are not supported.
-
-### Set up the router
-
-1. Connect your computer to the LAN or the main Wi-Fi of the router.
-2. In the dashboard, select **Set up the router**.
-3. Type the address and the root password of the router, and select **Configure**. Leave the
-   password empty if the router has none.
-4. Make sure that the host key is the key of your router.
-5. If `vpnb` asks for it, restart the router.
-
-`vpnb` uses the password only to install an SSH key, and does not save it. Before the first
-change, it saves a backup of the router configuration in `.workspace/router`. The backup
-contains passwords.
-
-`vpnb` installs `strongswan-full`, `ip-full` and `xfrm` if they are missing. It stops if the
-installation would change a package that the router already has. It does not change the
-administration page or the VPN settings of the router manufacturer. It also does not use a
-switch on the router.
-
-### Connect the router to a node
-
-1. Select the node, and then **Configure the router VPN**. Select a VPN user. Use a user that
-   only the router has. You can do this for each node. If the router uses this node now, it
-   connects again with the new VPN user.
-2. Select **Connect the router**. If the router is connected to a different node, `vpnb`
-   disconnects it from that node first.
-
-While the router is connected:
-
-- All IPv4 and DNS traffic of the LAN goes through the node. IPv6 to the internet and IPv6 DNS
-  are blocked.
-  Guest networks use the normal connection.
-- If the tunnel stops, the LAN has no internet connection until the tunnel starts again. To go
-  back to the normal connection, select **Disconnect the router**.
-- The router connects again after a restart.
-- **The node does not stop when it is idle.** This can cost money.
-
-Before `vpnb` stops, starts, deploys or destroys the node, it disconnects the router from it.
-Connect the router again after the operation. When you destroy or rebuild a node, `vpnb` also
-removes its VPN from the router. If the router does not answer, `vpnb` does this later.
-
-**Remove the router** deletes everything that `vpnb` added to the router, but not the packages.
-
-### Router commands
-
-```bash
-vpnb setup-router 192.168.1.1
-vpnb configure-router <NODE_TYPE> <CLOUD> -r <REGION> -u <USER>
-vpnb connect-router <NODE_TYPE> <CLOUD> -r <REGION>
-vpnb show-router
-vpnb disconnect-router
-vpnb remove-router
-```
-
-| Option | Function |
-|--------|----------|
-| `setup-router --port`, `--lan` | The SSH port, and the OpenWrt network that uses the VPN (`lan`) |
-| `setup-router --restart` | Restarts the router without a question, if this is necessary |
-| `setup-router -y` | Accepts the host key without a question |
-| `configure-router -p` | The VPN password. The default is the password in `build-vars.sh` |
-| `remove-router --force` | Also forgets a router that does not answer |
+`vpnb` can connect the local area network (LAN) of an OpenWrt router to an IPsec node. Then all devices in the LAN use the VPN. See the [router user guide](../router/user-guide.md).
 
 ## Commands
 
@@ -353,9 +311,9 @@ vpnb remove-router
 | [`ssh-node`](#start-node-stop-node-and-ssh-node) | Connects to a node with SSH |
 | [`download-vpn-config`](#download-vpn-config) | Downloads the VPN client files |
 | [`start-tunnel`](#start-tunnel) | Starts a tunnel that hides VPN traffic |
-| [`setup-router`](#router), `show-router`, `remove-router` | Sets up, shows or removes the router |
-| [`configure-router`](#router) | Installs the VPN of a node on the router |
-| [`connect-router`](#router), `disconnect-router` | Connects the router to a node, or disconnects it |
+| [`setup-router`](../router/user-guide.md#router-commands), `show-router`, `remove-router` | Sets up, shows or removes the router |
+| [`configure-router`](../router/user-guide.md#router-commands) | Installs the VPN of a node on the router |
+| [`connect-router`](../router/user-guide.md#router-commands), `disconnect-router` | Connects the router to a node, or disconnects it |
 | [`reinit-node`](#reinit-node) | Initializes Terraform again |
 | [`destroy-node`](#destroy-node) | Destroys a node |
 | [`destroy-all`](#destroy-all) | Destroys all nodes and the state storage |
@@ -519,3 +477,9 @@ storage of each region that had a node. If it cannot destroy a node, it keeps th
 state storage. Then you can run the command again.
 
 > **Caution:** With `-y`, the command does not ask for approval.
+
+## Related pages
+
+- [Troubleshooting](troubleshooting.md)
+- [Router user guide](../router/user-guide.md)
+- [Security](../architecture/security.md)

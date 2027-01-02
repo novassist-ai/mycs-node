@@ -1,7 +1,22 @@
 # Development
 
-Developers run `vpnb` in a Python virtual environment. End users run the Docker
+[Documents](../README.md) / [vpnb](README.md) / Development
+
+This page tells you how to change, test and build `vpnb`. Developers run `vpnb` in a Python virtual environment. End users run the Docker
 image. See [Installation](installation.md).
+
+## Table of contents
+
+- [Necessary tools](#necessary-tools)
+- [Set up the environment](#set-up-the-environment)
+- [Do the tests](#do-the-tests)
+- [Change the Terraform versions](#change-the-terraform-versions)
+- [Deploy a node with your changes](#deploy-a-node-with-your-changes)
+- [Build the Docker image](#build-the-docker-image)
+- [Get the name of the node image](#get-the-name-of-the-node-image)
+- [Environment variables](#environment-variables)
+- [Release](#release)
+- [Related pages](#related-pages)
 
 ## Necessary tools
 
@@ -15,38 +30,62 @@ image. See [Installation](installation.md).
 
 ## Set up the environment
 
+All Python projects in this repository use the same virtual environment, in the folder `venv` of the repository root.
+
 On macOS or Linux:
 
 ```bash
-cd apps/clients/vpn-node-builder
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-vpnb --help
+cd /path/to/mycs-node
+python3.12 -m venv venv
+venv/bin/python -m pip install -e "apps/clients/vpn-node-builder[dev]"
+venv/bin/vpnb --help
 ```
 
 On Windows:
 
 ```powershell
-cd apps\clients\vpn-node-builder
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-vpnb --help
+cd \path\to\mycs-node
+py -3.12 -m venv venv
+venv\Scripts\python.exe -m pip install -e "apps/clients/vpn-node-builder[dev]"
+venv\Scripts\vpnb.exe --help
 ```
+
+To use `vpnb` without its path, run `source venv/bin/activate`. On Windows, run `venv\Scripts\Activate.ps1`.
 
 ## Do the tests
 
+Run these commands before each commit:
+
 ```bash
-pytest
-ruff check src tests
+cd apps/clients/vpn-node-builder
+../../../venv/bin/python -m pytest
+../../../venv/bin/python -m ruff check src tests
 ```
+
+To run one test file, give its path:
+
+```bash
+../../../venv/bin/python -m pytest tests/test_router.py
+```
+
+| Test files | Examine |
+|---|---|
+| `test_cli.py`, `test_cli_help.py`, `test_commands_4x.py` | The commands and their help text |
+| `test_operations.py`, `test_download_vpn_config.py`, `test_start_tunnel.py` | The operations on a node |
+| `test_dashboard.py`, `test_dashboard_router.py` | The dashboard |
+| `test_router.py`, `test_router_openwrt.py` | The router connection |
+| `test_recipes.py`, `test_terraform_versions.py` | The recipes and the provider versions |
+| `test_terraform.py`, `test_filters.py`, `test_state_owner.py` | Terraform and the state storage |
+| `test_settings.py`, `test_environment.py`, `test_init.py` | The configuration files |
+| `test_docker_scripts.py`, `test_clipboard.py` | The launchers |
+
+The tests do not connect to a cloud. `tests/fake_tools.py` replaces the external programs.
 
 If you change `src/vpn_node_builder/router` or `operations/router.py`, also test with real
 OpenWrt systems. This test needs Docker, and takes some minutes:
 
 ```bash
-VPNB_OPENWRT_TESTS=1 pytest tests/test_router_openwrt.py
+VPNB_OPENWRT_TESTS=1 ../../../venv/bin/python -m pytest tests/test_router_openwrt.py
 ```
 
 The test uses OpenWrt 21.02, 24.10 and 25.12. It has no strongSwan and no IPsec kernel
@@ -68,7 +107,7 @@ terraform validate
 
 ## Change the Terraform versions
 
-[`cloud/cookbook/versions.json`](../../../../cloud/cookbook/versions.json) contains
+[`cloud/cookbook/versions.json`](../../cloud/cookbook/versions.json) contains
 the version of Terraform and of each provider. The image build uses this file. To
 change a version, do these steps:
 
@@ -157,4 +196,11 @@ For the node image variables, see [Installation](installation.md#node-image).
 
 ## Release
 
-See [Releases](design.md#releases).
+See [Make a release](../delivery/README.md#make-a-release).
+
+## Related pages
+
+- [Design](design.md)
+- [Add a feature](../contributing/add-a-feature.md)
+- [Python standards](../coding-standards/python.md)
+- [Recipes](../cloud/recipes.md)

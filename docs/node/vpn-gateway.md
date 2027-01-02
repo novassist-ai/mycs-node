@@ -1,8 +1,18 @@
 # VPN gateway
 
+[Documents](../README.md) / [VPN node](README.md) / VPN gateway
+
 This document tells how to connect the internal networks of two sites with IPsec.
 Each site has a node. For VPN connections of clients, see
-[Client VPN](vpn-design.md).
+[Client VPN](client-vpn.md).
+
+In this document, a **peer** is the node at the other site. A **traffic selector**
+is the list of addresses that IPsec accepts:
+
+- `local_ts` contains the addresses at this site.
+- `remote_ts` contains the addresses at the other site.
+
+## Table of contents
 
 - [Connect two sites](#connect-two-sites)
 - [Peer file](#peer-file)
@@ -10,16 +20,12 @@ Each site has a node. For VPN connections of clients, see
 - [Symmetric connection](#symmetric-connection)
 - [Connection with NAT](#connection-with-nat)
 - [VPN clients and other sites](#vpn-clients-and-other-sites)
+  - [Two sites use the same VPN network](#two-sites-use-the-same-vpn-network)
 - [Firewall and NAT rules](#firewall-and-nat-rules)
 - [DNS between sites](#dns-between-sites)
 - [Terraform inputs](#terraform-inputs)
 - [Problems](#problems)
-
-In this document, a **peer** is the node at the other site. A **traffic selector**
-is the list of addresses that IPsec accepts:
-
-- `local_ts` contains the addresses at this site.
-- `remote_ts` contains the addresses at the other site.
+- [Related pages](#related-pages)
 
 ## Connect two sites
 
@@ -53,7 +59,7 @@ These fields are necessary:
 | `name` | The name of the peer |
 | `host` | The address of the peer |
 | `remote_cidr` | The internal network at the other site |
-| `auth` | `cert` uses certificates |
+| `auth` | `cert` uses certificates. `psk` uses a pre-shared key (PSK). |
 
 These fields are optional:
 
@@ -61,6 +67,10 @@ These fields are optional:
 |-------|---------|----------|
 | `remote_id` | | The identity of the peer, usually its full name |
 | `remote_ca`, `remote_ca_pem` | | The file name and the contents of the peer CA certificate |
+| `remote_ca_file` | | The path of the CA certificate on the node, in place of `remote_ca_pem` |
+| `psk` | | The pre-shared key. It is necessary for `auth: psk`. |
+| `send_certreq` | `yes` for `cert`, `no` for `psk` | Asks the peer for its certificate |
+| `include_rw_pool` | `yes` | Lets the VPN clients of this site use the connection |
 | `local_cidr` | `vpn_gateway.local_cidr` | The internal network at this site |
 | `nat` | `vpn_gateway.nat` | `yes` replaces the source address of traffic to the peer |
 | `nat_source` | The internal address of this node | The new source address |
@@ -168,15 +178,15 @@ remote_ca_pem: |
 ```mermaid
 sequenceDiagram
   participant H as Host 10.10.0.5
-  participant A as Bastion A
-  participant T as IPsec SA
-  participant B as Bastion B
+  participant A as Node A
+  participant T as IPsec connection
+  participant B as Node B
   participant J as Host 10.20.0.10
 
   H->>A: dst 10.20.0.10
-  A->>A: nft NEW forward; NAT bypass
+  A->>A: firewall permits the packet, without NAT
   A->>T: encrypt (local_ts → remote_ts)
-  T->>B: ESP
+  T->>B: encrypted packet
   B->>J: forward
   J-->>H: reply
 ```
@@ -239,18 +249,19 @@ remote_ca_pem: |
 
 ```mermaid
 sequenceDiagram
-  participant H as OVH jumpbox 172.20.64.133
-  participant OVH as OVH bastion
-  participant T as IPsec SA
-  participant AWS as AWS bastion
-  participant J as AWS jumpbox 172.20.9.249
+  participant H as OVH computer 172.20.64.133
+  participant OVH as OVH node
+  participant T as IPsec connection
+  participant AWS as AWS node
+  participant J as AWS computer 172.20.9.249
 
   H->>OVH: dst 172.20.9.249
-  OVH->>OVH: SNAT src → 172.20.64.189
+  OVH->>OVH: source becomes 172.20.64.189 (SNAT)
   OVH->>T: encrypt (local_ts /32 → AWS admin)
-  T->>AWS: ESP; inner src 172.20.64.189
+  T->>AWS: encrypted packet, source 172.20.64.189
   AWS->>J: forward
-  J-->>H: reply to 172.20.64.189; OVH unmangles SNAT
+  J-->>OVH: reply to 172.20.64.189
+  OVH-->>H: reply, with the original address
 ```
 
 | From | To | Result |
@@ -364,4 +375,11 @@ swanctl --list-sas
 sudo manage_vpn_gateway_peer apply
 ```
 
-For more commands, see [Network problems](network-design.md#problems).
+For more commands, see [Network problems](network.md#problems).
+
+## Related pages
+
+- [Client VPN](client-vpn.md)
+- [Network on the node](network.md#connections-to-other-sites)
+- [DNS on the node](dns.md)
+- [Test deployments](../cloud/test-deployments.md)

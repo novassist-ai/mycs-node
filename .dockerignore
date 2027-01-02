@@ -5,6 +5,7 @@
 # lock file has other provider versions, and then the image build fails.
 **/.*
 
+venv
 **/__pycache__
 **/versions_override.tf.json
 

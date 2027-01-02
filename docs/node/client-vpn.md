@@ -1,16 +1,27 @@
 # Client VPN
 
+[Documents](../README.md) / [VPN node](README.md) / Client VPN
+
 This document tells how clients connect to the node with a VPN. For connections
-between two sites, see [VPN gateway](vpn-gateway-design.md).
+between two sites, see [VPN gateway](vpn-gateway.md).
+
+## Table of contents
 
 - [VPN types](#vpn-types)
 - [Configuration](#configuration)
 - [OpenVPN](#openvpn)
+  - [Traffic masking](#traffic-masking)
 - [IPsec](#ipsec)
 - [WireGuard](#wireguard)
 - [Users](#users)
 - [Automatic stop](#automatic-stop)
 - [Problems](#problems)
+  - [An IPsec client cannot connect](#an-ipsec-client-cannot-connect)
+  - [A client connects but cannot find the internal network](#a-client-connects-but-cannot-find-the-internal-network)
+  - [Identify the connection](#identify-the-connection)
+  - [Configure IPsec again](#configure-ipsec-again)
+  - [Read the logs](#read-the-logs)
+- [Related pages](#related-pages)
 
 ## VPN types
 
@@ -27,7 +38,7 @@ The recipes and the configuration file use different names. In `build-vars.sh`,
 always use the `TF_VAR_vpn_type` name.
 
 Each script configures the server, starts the service and adds the firewall rules.
-See [Firewall rules for VPN clients](network-design.md#vpn-clients).
+See [Firewall rules for VPN clients](network.md#vpn-clients).
 
 ## Configuration
 
@@ -37,7 +48,7 @@ The `vpn` section of `/etc/mycs/config.yml`:
 |-------|----------|
 | `type` | The VPN type |
 | `subnet`, `netmask` | The network for the client addresses |
-| `restricted_subnet` | The part of the network that uses the DNS filter |
+| `restricted_subnet` | The part of the network that must use the [DNS filter](dns.md#path-of-a-query) |
 | `tunnel_client_traffic` | `yes` sends all client traffic through the VPN |
 | `server_domain` | The internal domain |
 | `server_description` | The name of the client configuration files |
@@ -55,8 +66,20 @@ The `vpn` section of `/etc/mycs/config.yml`:
   `/etc/openvpn` is a link to this directory.
 - The interface is `tun0`.
 - The server sends the routes of the internal networks to the clients.
-- If `tunnel_vpn` is configured, the node also starts the servers that hide the
-  VPN traffic. The script `client_tunnel` starts the tunnel on the client.
+- The clients identify themselves with a certificate, a user name and a password.
+- If `tunnel_vpn` is configured, the node also starts the servers that hide the VPN traffic. The script `client_tunnel` starts the tunnel on the client.
+
+### Traffic masking
+
+Some networks block OpenVPN. The masking servers put the OpenVPN packets in a different type of traffic. At the first start, the node selects four ports between `port_start` and `port_end`.
+
+| `vpnb start-tunnel -t` | Server on the node | OpenVPN protocol |
+|---|---|---|
+| `udp_over_tcp` | `udp2raw`, in packets that look like TCP | UDP |
+| `udp_over_udp` | `udp2raw`, in UDP packets | UDP |
+| `udp_over_icmp` | `udp2raw`, in ICMP packets | UDP |
+| `udp_over_udp_with_fec` | `udp-speeder`, which also repairs lost packets | UDP |
+| `tcp_over_udp_with_fec` | `kcptun`, which also repairs lost packets | TCP |
 
 ## IPsec
 
@@ -71,16 +94,58 @@ not use the old `ipsec.conf` files.
 | `/data/strongswan/x509ca/`, `x509/`, `private/` | The certificates and keys |
 | `/etc/swanctl/` | A copy that strongSwan reads |
 
-The connection has the name `ikev2-eap-tls`. The server and the clients identify
-themselves with certificates. The certificate authority of the node signs the
-client certificates.
+The connection has the name `ikev2-eap-tls`. This is an old name, because the connection does not use EAP. The server and the clients identify themselves with certificates. The certificate authority (CA) of the node signs the client certificates.
 
-If you change the configuration, load it again:
+```mermaid
+sequenceDiagram
+  participant C as VPN client
+  participant S as strongSwan
+  participant F as nftables
+  participant I as Internet
+
+  C->>S: IKEv2, UDP 500, and then UDP 4500
+  S-->>C: server certificate
+  C->>S: client certificate, signed by the CA of the node
+  S-->>C: address from the VPN network, and the DNS server
+  Note over C,S: The tunnel is ready
+  C->>S: encrypted packets
+  S->>F: packets with a VPN address
+  F->>I: packets with the address of the node
+  I-->>C: answer, on the same path
+```
+
+This is the important part of `swanctl.conf`. The function `write_roadwarrior_swanctl_conf` in `configure_strongswan` makes it:
+
+```text
+connections {
+  ikev2-eap-tls {
+    version = 2
+    encap = yes                  # Always use UDP 4500. Some networks block ESP.
+    unique = never               # One user can have more than one connection.
+    pools = roadwarrior
+    proposals = aes256gcm16-prfsha256-ecp521,...
+    remote {
+      auth = pubkey
+      cacerts = bastion_ca.pem   # Accept only the certificates of this node.
+    }
+    children {
+      net {
+        local_ts = 0.0.0.0/0, ::/0
+        esp_proposals = aes256gcm16-ecp521,...
+      }
+    }
+  }
+}
+```
+
+The proposals select the encryption. The clients must offer one of them. If you change them, also change `create_ipsecvpn_user` and the [router connection](../router/design.md#connection-settings).
+
+If you change the configuration in `/data/strongswan/etc`, copy it and load it again:
 
 ```bash
-strongswan_sync_runtime   # copy to /etc/swanctl, remove legacy ipsec files
-swanctl --load-all
-systemctl restart strongswan.service
+sudo rsync -a /data/strongswan/etc/conf.d/ /etc/swanctl/conf.d/
+sudo install -m 600 /data/strongswan/etc/swanctl.conf /etc/swanctl/swanctl.conf
+sudo swanctl --load-all --noprompt
 ```
 
 ## WireGuard
@@ -124,7 +189,7 @@ contains the certificates and the VPN configuration.
 ## Automatic stop
 
 If `vpn.idle_action` is `shutdown`, the node counts its clients each minute. If
-there are no clients for `mycs.idle_shutdown_time` minutes, the node stops.
+there are no clients for `mycs.idle_shutdown_time` minutes, the node stops. [Automatic stop](services.md#automatic-stop) contains the design.
 
 To start the node again, use `vpnb show-nodes`.
 
@@ -136,16 +201,16 @@ To start the node again, use `vpnb show-nodes`.
 sudo systemctl status strongswan
 sudo journalctl -u strongswan -n 50 --no-pager
 sudo swanctl --list-conns
-sudo swanctl --list-sas    # must run as root
+sudo swanctl --list-sas    # only as root
 ls -la /var/run/charon.vici
 ```
 
 ```bash
-# On bastion — verify listener and INPUT rules
+# On the node: examine the ports and the input rules
 sudo ss -ulnp | grep -E '500|4500'
 sudo nft list chain inet mycs_filter input | grep -E '500|4500'
 
-# Verify cert pool
+# Examine the address pool and the certificates
 sudo swanctl --list-pools
 sudo ls /data/strongswan/x509/
 ```
@@ -157,7 +222,7 @@ sudo ls /data/strongswan/x509/
 sudo nft list chain inet mycs_filter forward | grep ipsec
 sysctl net.ipv4.ip_forward
 
-# Docker blocking?
+# Docker can block the traffic
 sudo iptables -S DOCKER-USER
 sudo /usr/local/lib/cloud-inceptor/apply_docker_user_forward
 ```
@@ -183,3 +248,10 @@ sudo cat /var/log/configure_strongswan.log
 sudo cat /var/log/configure_openvpn.log
 sudo cat /var/log/configure_wireguard.log
 ```
+
+## Related pages
+
+- [Network on the node](network.md#vpn-clients)
+- [VPN gateway](vpn-gateway.md)
+- [Router design](../router/design.md)
+- [Security](../architecture/security.md)

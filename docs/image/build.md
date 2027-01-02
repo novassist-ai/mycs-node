@@ -1,6 +1,10 @@
 # Node image build
 
-This document tells how Packer makes the node image.
+[Documents](../README.md) / [Node image](README.md) / Node image build
+
+This page is the specification of the node image build. To build an image, see [Node image](README.md#build-an-image).
+
+## Table of contents
 
 - [Two phases](#two-phases)
 - [Build scripts](#build-scripts)
@@ -9,6 +13,12 @@ This document tells how Packer makes the node image.
 - [Image names](#image-names)
 - [GitHub Actions](#github-actions)
 - [Problems](#problems)
+  - [Packer cannot find a plugin](#packer-cannot-find-a-plugin)
+  - [The build stops because cloud-init is not complete](#the-build-stops-because-cloud-init-is-not-complete)
+  - [The build cannot download the `mycs-node` service](#the-build-cannot-download-the-mycs-node-service)
+  - [OVHcloud does not accept the login](#ovhcloud-does-not-accept-the-login)
+  - [The image is incomplete](#the-image-is-incomplete)
+- [Related pages](#related-pages)
 
 ## Two phases
 
@@ -19,7 +29,7 @@ This document tells how Packer makes the node image.
 
 The image contains no passwords, DNS zones or network configuration. Terraform
 supplies these data when it deploys a node. See
-[Node configuration at the first start](runtime-bootstrap-design.md).
+[Node configuration at the first start](../node/startup.md).
 
 ## Build scripts
 
@@ -123,12 +133,12 @@ the cloud-init data. Thus, each new node gets its own keys and its own identity.
 | `build-image-dev.yml` | A push to `dev` that changes the image files, or manual | `mycs-node-image_X.Y.Z-devN` |
 | `build-image-prod.yml` | A push to `main` that changes the image files, or manual | `mycs-node-image_X.Y.Z` |
 
-Each workflow does these steps:
+Each workflow does these steps. [Workflows and releases](../delivery/README.md) shows how the workflows operate together.
 
 1. It calculates the version with `cicd/scripts/generate-version.sh`.
 2. The development workflow deletes the old development images.
 3. It builds the AWS image in `us-east-1` and copies it to other regions.
-4. It builds the [KVM image](qcow2-build.md) and puts it in S3.
+4. It builds the [KVM image](kvm-image.md) and puts it in S3.
 5. It makes the git tag.
 6. It starts the CLI workflow with the name of the new image.
 
@@ -147,7 +157,7 @@ These repository secrets are necessary:
 
 ```bash
 cd packer
-packer init build-aws.pkr.hcl   # or target cloud
+packer init build-aws.pkr.hcl   # or the template of a different target
 ```
 
 ### The build stops because cloud-init is not complete
@@ -175,3 +185,10 @@ packer plugins install github.com/hashicorp/openstack
 The Packer templates permit an SSH disconnection during `install_packages`. Thus,
 a disconnection does not always stop the build. Read the log file and make sure
 that `install_packages` completed.
+
+## Related pages
+
+- [Node image](README.md)
+- [KVM image](kvm-image.md)
+- [Services and scripts](../node/services.md)
+- [Workflows and releases](../delivery/README.md)

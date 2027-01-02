@@ -1,7 +1,43 @@
 # Troubleshooting
 
-Always run `vpnb doctor` first. It shows most configuration problems. To see the
+[Documents](../README.md) / [vpnb](README.md) / Troubleshooting
+
+This page gives the solution for each known problem. Always run `vpnb doctor` first. It shows most configuration problems. To see the
 commands that `vpnb` runs, add `-d` to the command.
+
+## Table of contents
+
+- [Configuration](#configuration)
+  - [`cloud-creds.sh` or `build-vars.sh` is missing](#cloud-credssh-or-build-varssh-is-missing)
+  - [The credentials are not correct](#the-credentials-are-not-correct)
+  - [The license question shows again](#the-license-question-shows-again)
+  - [The workspace name is `work`](#the-workspace-name-is-work)
+  - [`this project did not deploy it`](#this-project-did-not-deploy-it)
+  - [No node types or cloud targets show](#no-node-types-or-cloud-targets-show)
+- [Deployment](#deployment)
+  - [`vpnb does not support WireGuard deployments`](#vpnb-does-not-support-wireguard-deployments)
+  - [`'openvpn' is not a correct value for TF_VAR_vpn_type`](#openvpn-is-not-a-correct-value-for-tf_var_vpn_type)
+  - [Terraform tells you that a module is not installed or that its source changed](#terraform-tells-you-that-a-module-is-not-installed-or-that-its-source-changed)
+  - [`vpnb` cannot make the state storage](#vpnb-cannot-make-the-state-storage)
+  - [Azure: two regions use the same storage account](#azure-two-regions-use-the-same-storage-account)
+  - [Local recipes: a utility program is missing](#local-recipes-a-utility-program-is-missing)
+- [Router](#router)
+  - [`There is no SSH server at ...`](#there-is-no-ssh-server-at-)
+  - [The host key is not the key that you approved](#the-host-key-is-not-the-key-that-you-approved)
+  - [`The router has a different VPN`](#the-router-has-a-different-vpn)
+  - [`The installation would change packages that the router already has`](#the-installation-would-change-packages-that-the-router-already-has)
+  - [The status is `no tunnel to ...`](#the-status-is-no-tunnel-to-)
+  - [The router is connected, but the LAN has no internet connection](#the-router-is-connected-but-the-lan-has-no-internet-connection)
+  - [The LAN has no internet connection and you cannot use `vpnb`](#the-lan-has-no-internet-connection-and-you-cannot-use-vpnb)
+  - [The tunnel starts, but large pages do not load](#the-tunnel-starts-but-large-pages-do-not-load)
+- [VPN](#vpn)
+  - [`The node did not accept the password`](#the-node-did-not-accept-the-password)
+  - [The download did not complete in 10 minutes](#the-download-did-not-complete-in-10-minutes)
+  - [The download shows a certificate error](#the-download-shows-a-certificate-error)
+  - [`The client tunnel script has not been retrieved`](#the-client-tunnel-script-has-not-been-retrieved)
+  - [`port is already allocated`](#port-is-already-allocated)
+  - [A WireGuard node does not supply a configuration](#a-wireguard-node-does-not-supply-a-configuration)
+- [Related pages](#related-pages)
 
 ## Configuration
 
@@ -177,3 +213,10 @@ dashboard or the tunnel in the other terminal.
 ### A WireGuard node does not supply a configuration
 
 `vpnb` cannot get the configuration of a WireGuard node. Use the MyCS client.
+
+## Related pages
+
+- [Usage](usage.md)
+- [Router user guide](../router/user-guide.md)
+- [First start of the node](../node/startup.md#problems)
+- [Client VPN on the node](../node/client-vpn.md)

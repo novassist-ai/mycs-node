@@ -7,3 +7,6 @@ tmp/
 versions_override.tf.json
 
 __pycache__/
+
+# The Python environment that all projects share
+/venv/

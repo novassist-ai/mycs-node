@@ -1,9 +1,24 @@
 # Installation
 
+[Documents](../README.md) / [vpnb](README.md) / Installation
+
 The installation puts a small launcher on your computer. The launcher starts the
 Docker image `ghcr.io/novassist-ai/vpn-node-builder`. The image contains Python,
 Terraform, the cloud CLIs, the recipes and the Terraform modules. Thus, you do
 not have to install these tools.
+
+## Table of contents
+
+- [Before you start](#before-you-start)
+- [Channels](#channels)
+- [Install on macOS or Linux](#install-on-macos-or-linux)
+- [Install on Windows](#install-on-windows)
+- [Use Docker without the launcher](#use-docker-without-the-launcher)
+- [Commands of the launcher](#commands-of-the-launcher)
+- [Update the CLI](#update-the-cli)
+- [Node image](#node-image)
+- [Next step](#next-step)
+- [Related pages](#related-pages)
 
 ## Before you start
 
@@ -49,7 +64,7 @@ To install the launcher from the `dev` branch, use
 
 1. Start Docker Desktop.
 2. Get the scripts from
-   [`apps/clients/vpn-node-builder/scripts`](../scripts): `vpnb.cmd`, `vpnb.ps1`,
+   [`apps/clients/vpn-node-builder/scripts`](../../apps/clients/vpn-node-builder/scripts): `vpnb.cmd`, `vpnb.ps1`,
    `vpnb-dev.cmd` and `vpnb-dev.ps1`.
 3. Put all of them in one directory that is in your `PATH`. The `vpnb-dev` scripts use the
    `vpnb` scripts.
@@ -131,4 +146,10 @@ agrees with the name, Terraform uses the most recent AMI.
 
 ## Next step
 
-Go to [Usage](usage.md).
+Follow the [usual procedure](usage.md#usual-procedure).
+
+## Related pages
+
+- [Usage](usage.md)
+- [Troubleshooting](troubleshooting.md)
+- [Workflows and releases](../delivery/README.md)

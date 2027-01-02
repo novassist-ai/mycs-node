@@ -1,13 +1,22 @@
 # DNS on the node
 
+[Documents](../README.md) / [VPN node](README.md) / DNS on the node
+
 This document tells how the node supplies DNS to its clients.
 
+## Table of contents
+
 - [Components](#components)
+- [Path of a query](#path-of-a-query)
 - [Configuration](#configuration)
 - [What `configure_powerdns` does](#what-configure_powerdns-does)
 - [Clients](#clients)
 - [DNS zones of other sites](#dns-zones-of-other-sites)
 - [Problems](#problems)
+  - [Examine the services](#examine-the-services)
+  - [Examine a name](#examine-a-name)
+  - [Run the script again](#run-the-script-again)
+- [Related pages](#related-pages)
 
 ## Components
 
@@ -18,23 +27,25 @@ flowchart TB
     VPN[VPN clients]
   end
 
-  subgraph bastion [Bastion admin IP]
-    DD[DNSDist :53]
-    AUTH[PowerDNS Authoritative<br/>127.0.0.1]
-    REC[PowerDNS Recursor]
-    PH[Pi-hole Docker]
+  subgraph bastion [VPN node]
+    DD[DNSDist<br/>admin_ip:53]
+    AUTH[PowerDNS server<br/>127.0.0.1:5300]
+    REC[PowerDNS recursor<br/>admin_ip:5300]
+    PH[Pi-hole<br/>127.0.0.1:5301]
   end
 
-  subgraph upstream [Upstream]
-    RES[config_server_dns_resolvers]
+  subgraph upstream [Internet]
+    RES[External DNS servers]
   end
 
   LAN --> DD
   VPN --> DD
-  DD -->|local zones| AUTH
-  DD -->|other queries| REC
-  DD -->|filtered path| PH
-  REC --> RES
+  DD -->|internal zones and<br/>permitted networks| REC
+  DD -->|filtered addresses| PH
+  DD -->|all other clients| AUTH
+  PH --> REC
+  REC -->|internal zones| AUTH
+  REC -->|other names| RES
   AUTH --> DB[(SQLite database)]
 ```
 
@@ -45,8 +56,22 @@ flowchart TB
 | PowerDNS recursor | Sends other queries to the external DNS servers |
 | Pi-hole | Blocks names of advertisements and trackers. It runs in Docker. |
 
-DNSDist examines the internal zones before it uses Pi-hole. This is necessary
-because Pi-hole does not know the internal zones.
+## Path of a query
+
+DNSDist examines its rules in this sequence. The first rule that agrees with the query selects the server:
+
+| Sequence | Rule | Server |
+|---|---|---|
+| 1 | The name is in a zone of a [different site](#dns-zones-of-other-sites) | The DNS server of that site |
+| 2 | The name is in an internal zone | Recursor, and then the PowerDNS server |
+| 3 | Managed node only: the service `mycs-node` put the client address on the filter list | Pi-hole |
+| 4 | The client address is in `allowed_subnets`, or in `10.0.0.0/8` on a managed node | Recursor |
+| 5 | The client address is in `restricted_subnet` | Pi-hole |
+| 6 | All other queries | PowerDNS server, which knows only the internal zones |
+
+Rule 2 comes before the Pi-hole rules, because Pi-hole does not know the internal zones.
+
+> **Known limit:** On a stand-alone node, Pi-hole gets no queries from the VPN clients. `allowed_subnets` always contains the full VPN network. Thus, rule 4 applies before rule 5. The effect is that the node does not block advertisements. This result comes from the code of `configure_powerdns`. A test on a node is necessary before you change it.
 
 ## Configuration
 
@@ -92,7 +117,7 @@ ask the node for these names. To correct this, Terraform writes
 A VPN gateway peer can supply the DNS zones of a different site. Set
 `remote_dns_server` and `remote_local_zone` in the peer file. The command
 `manage_vpn_gateway_peer` then adds the zones to DNSDist. See
-[DNS between sites](vpn-gateway-design.md#dns-between-sites).
+[DNS between sites](vpn-gateway.md#dns-between-sites).
 
 ## Problems
 
@@ -102,7 +127,7 @@ A VPN gateway peer can supply the DNS zones of a different site. Set
 | DNSDist does not start | `configure_powerdns` stopped before the end | Read `/var/log/configure_powerdns.log`. Correct the Pi-hole problem first. |
 | VPN clients cannot find `.local` names | The network of the clients is not permitted | Make sure that `allowed_subnets` contains the VPN network. |
 | An Ubuntu computer cannot find `.local` names | The computer uses multicast DNS | Examine `resolved.conf.d/bastion-dns.conf`. Run `resolvectl query <name>`. |
-| DNS from a VPN client times out | The connection to a different site takes the traffic | See [Two sites use the same VPN network](vpn-gateway-design.md#two-sites-use-the-same-vpn-network). |
+| DNS from a VPN client times out | The connection to a different site takes the traffic | See [Two sites use the same VPN network](vpn-gateway.md#two-sites-use-the-same-vpn-network). |
 | Pi-hole does not start | Docker is not ready, or the data volume contains data of an old container | Run `docker rm -f pihole`. Then run the script again. |
 | A record is missing | The record is not in the configuration | Examine `powerdns.dns_records`. |
 
@@ -146,3 +171,10 @@ nslookup jumpbox.test-uk1.local <bastion_admin_ip>
 sudo rm -f /usr/local/etc/.powerdns_installed
 sudo /usr/local/lib/cloud-inceptor/configure_powerdns 2>&1 | tee /var/log/configure_powerdns.log
 ```
+
+## Related pages
+
+- [Network on the node](network.md)
+- [VPN gateway](vpn-gateway.md#dns-between-sites)
+- [DNS modules](../cloud/dns-modules.md)
+- [Services and scripts](services.md)
