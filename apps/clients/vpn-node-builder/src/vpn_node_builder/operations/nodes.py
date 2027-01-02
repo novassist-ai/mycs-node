@@ -11,6 +11,7 @@ from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.cloud.nodes import NodeRecord, list_nodes
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.output import emit
+from vpn_node_builder.operations import router
 from vpn_node_builder.operations.context import prepare_command_context
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
 from vpn_node_builder.operations.deployment import open_deployment
@@ -39,6 +40,7 @@ def stop(target: NodeTarget) -> None:
     """Stop the VM of a node."""
     deployment = open_deployment(target, "stop_node")
     node = deployment.read_node()
+    router.release(deployment)
     state = deployment.vm_state(node)
     if state != "running":
         raise VpnNodeBuilderError(f'Cannot stop a node with the state "{state}".')
@@ -50,6 +52,7 @@ def start(target: NodeTarget) -> None:
     """Start the VM of a node. Then deploy, because its address can change."""
     deployment = open_deployment(target, "start_node")
     node = deployment.read_node()
+    router.release(deployment)
     state = deployment.vm_state(node)
     if state != "stopped":
         raise VpnNodeBuilderError(f'Cannot start a node with the state "{state}".')

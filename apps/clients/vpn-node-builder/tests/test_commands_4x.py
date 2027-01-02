@@ -54,6 +54,12 @@ def test_cli_lists_all_commands() -> None:
         "start-node",
         "stop-node",
         "ssh-node",
+        "setup-router",
+        "show-router",
+        "configure-router",
+        "connect-router",
+        "disconnect-router",
+        "remove-router",
         "doctor",
     ):
         assert name in result.output
@@ -147,6 +153,8 @@ def test_destroy_deployment_inits_before_destroy(
     monkeypatch.setattr(deployment, "set_cloud_region", lambda *a, **k: None)
     monkeypatch.setattr(deployment, "terraform_init", lambda **k: calls.append("init"))
     monkeypatch.setattr(dn, "terraform_destroy", lambda **k: calls.append("destroy"))
+    monkeypatch.setattr(dn.router, "release", lambda _: calls.append("release"))
+    monkeypatch.setattr(dn.router, "forget", lambda _: calls.append("forget"))
     target = NodeTarget("sandbox", "aws", "us-east-1")
 
     # None tells that the check of the state was not possible.
@@ -154,12 +162,12 @@ def test_destroy_deployment_inits_before_destroy(
         monkeypatch.setattr(dn, "backend_state_exists", lambda *a, _e=exists, **k: _e)
         calls.clear()
         assert dn.destroy_deployment(target) is True
-        assert calls == ["init", "destroy"]
+        assert calls == ["release", "init", "destroy", "forget"]
 
     monkeypatch.setattr(dn, "backend_state_exists", lambda *a, **k: False)
     calls.clear()
     assert dn.destroy_deployment(target) is False
-    assert calls == []
+    assert calls == ["release", "forget"]
     assert not run_dir.exists()
 
 

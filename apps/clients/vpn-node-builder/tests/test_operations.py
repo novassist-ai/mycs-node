@@ -77,6 +77,7 @@ def deployed_node(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(deployment, "stop_node", lambda *a, **k: node.calls.append(("stop", *a)))
     monkeypatch.setattr(deployment, "start_node", lambda *a, **k: node.calls.append(("start", *a)))
     monkeypatch.setattr(nodes, "deploy", lambda request: node.calls.append(request))
+    monkeypatch.setattr(nodes.router, "release", lambda _: node.calls.append("release"))
     return node
 
 
@@ -95,12 +96,16 @@ def test_stop_start_and_ssh(deployed_node) -> None:
     with pytest.raises(VpnNodeBuilderError, match='state "stopped"'):
         nodes.stop(TARGET)
     nodes.start(TARGET)
-    # A start also deploys, because the address of the node can change.
-    assert deployed_node.calls == [
+    # A start also deploys, because the address of the node can change. The router
+    # disconnects from the node before each change.
+    assert [call for call in deployed_node.calls if call != "release"] == [
         ("stop", "aws", "us-east-1", "i-1"),
         ("start", "aws", "us-east-1", "i-1"),
         DeployRequest(TARGET),
     ]
+    for number, call in enumerate(deployed_node.calls):
+        if isinstance(call, tuple):
+            assert deployed_node.calls[number - 1] == "release"
 
 
 def test_messages_show_a_private_address(deployed_node, capsys) -> None:

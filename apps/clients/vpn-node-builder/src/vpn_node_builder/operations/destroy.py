@@ -12,6 +12,7 @@ from vpn_node_builder.core.debug import debug_step
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.workspace import deployment_folder, iter_deployed_configs
+from vpn_node_builder.operations import router
 from vpn_node_builder.operations.context import load_input_vars, prepare_command_context
 from vpn_node_builder.operations.deployment import open_deployment
 from vpn_node_builder.operations.target import NodeTarget, path_label
@@ -35,6 +36,7 @@ def destroy_deployment(target: NodeTarget) -> bool:
     """
     deployment = open_deployment(target, "destroy_node")
     deployment.require_run_dir()
+    router.release(deployment)
     load_input_vars(deployment.run_dir, deployment.environ)
     deployment.set_region()
     exists = backend_state_exists(
@@ -43,6 +45,7 @@ def destroy_deployment(target: NodeTarget) -> bool:
     if exists is False:  # None tells that the check was not possible.
         debug_step("remote state storage missing; removing stale local run dir")
         shutil.rmtree(deployment.run_dir, ignore_errors=True)
+        router.forget(deployment)
         return False
     debug_step(f"init and destroy {target.label}")
     deployment.init_terraform()
@@ -52,6 +55,7 @@ def destroy_deployment(target: NodeTarget) -> bool:
         work_dir=deployment.run_dir,
         environ=deployment.environ,
     )
+    router.forget(deployment)
     return True
 
 

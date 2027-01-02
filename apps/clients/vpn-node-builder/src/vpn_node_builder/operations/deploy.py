@@ -17,6 +17,7 @@ from vpn_node_builder.core.node_output import (
 )
 from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
+from vpn_node_builder.operations import router
 from vpn_node_builder.operations.context import INPUT_VARS_FILENAME
 from vpn_node_builder.operations.deployment import Deployment, open_deployment
 from vpn_node_builder.operations.node_address import address_problem, require_permanent_address
@@ -74,6 +75,8 @@ def deploy(request: DeployRequest) -> None:
     if not recipe.input_node:
         _check_address(request, environ, is_new=not deployed)
 
+    if deployed and not request.show:
+        router.release(deployment)
     run_dir.mkdir(parents=True, exist_ok=True)
     if recipe.input_node:
         _load_inputs(deployment, show_values=request.dev)
@@ -102,6 +105,9 @@ def deploy(request: DeployRequest) -> None:
         template_dir=recipe.template_dir, work_dir=run_dir, environ=environ, replace=replace
     )
     if not request.show:
+        if request.rebuild:
+            # The new node has new VPN users. Their old certificates do not work.
+            router.forget(deployment)
         _show_result(deployment)
 
 
