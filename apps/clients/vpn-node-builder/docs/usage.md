@@ -180,6 +180,7 @@ The dashboard shows:
   also [Failed deployments](#failed-deployments).
 - **Actions**, on the left. The first group is for the node that you selected. The second
   group is for the workspace. An action that is not possible now is gray.
+  Hold the mouse pointer over it to see why.
 - **Output**, on the right. It shows the output of Terraform while it runs.
 
 Use the Tab key, the arrow keys and Enter, or the mouse. These keys are also available:

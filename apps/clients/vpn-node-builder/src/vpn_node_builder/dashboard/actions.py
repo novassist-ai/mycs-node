@@ -86,9 +86,9 @@ def unavailable_reason(action: Action, node: NodeRecord) -> str | None:
     if action.id == "download":
         if node.vpn_type not in {"openvpn", "ipsec"}:
             return "no IPsec or OpenVPN"
-        return None if running else "node is not on"
+        return None if running else "the node is not on"
     if action.id == "ssh":
-        return None if running else "node is not on"
+        return None if running else "the node is not on"
     if action.id == "tunnel" and not node.has_masking:
         return "no traffic masking"
     if action.id == "password" and not node.root_passwd:

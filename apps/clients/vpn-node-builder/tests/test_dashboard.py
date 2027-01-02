@@ -121,13 +121,41 @@ def test_start_shows_nodes_and_their_status(tmp_path, monkeypatch) -> None:
         assert "start" not in labels
         assert not labels["ssh"].disabled
         assert labels["tunnel"].disabled
-        assert "no traffic masking" in str(labels["tunnel"].prompt)
+        assert str(labels["tunnel"].prompt).strip() == "Start a tunnel"
         # The administrator password appears only after the user asks for it.
         await s.pilot.press("t")
         s.app.action_start("password")
         await s.pilot.pause()
         assert isinstance(s.app.screen, MessageDialog)
         assert s.calls() == []
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_each_action_has_one_line_and_a_tooltip_tells_why_it_is_gray(
+    tmp_path, monkeypatch
+) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        actions = s.app.actions
+
+        def rows() -> list[str]:
+            return [actions.render_line(row).text.strip() for row in range(actions.size.height)]
+
+        numbers = {option.id: number for number, option in enumerate(actions.options)}
+        await s.pilot.hover(actions, offset=(8, numbers["tunnel"] + 1))
+        assert actions.tooltip == "Not possible: no traffic masking."
+        await s.pilot.hover(actions, offset=(8, numbers["ssh"] + 1))
+        assert actions.tooltip is None
+
+        # A small terminal adds a scrollbar, and a narrow list cuts the long lines.
+        await s.pilot.resize_terminal(80, 24)
+        actions.styles.width = 24
+        await s.pilot.pause()
+        names = [str(option.prompt).strip() for option in actions.options]
+        for name, row in zip(names, rows(), strict=False):
+            assert row == name or (row.endswith("…") and name.startswith(row[:-1].rstrip()))
+        assert any(row.endswith("…") for row in rows())
 
     dashboard_test(tmp_path, monkeypatch, steps)
 

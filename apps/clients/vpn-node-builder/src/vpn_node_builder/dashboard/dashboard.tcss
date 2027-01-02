@@ -2,7 +2,7 @@
 
 #nodes { height: auto; min-height: 5; max-height: 12; }
 #body { height: 1fr; }
-#actions { width: 42; height: 100%; }
+#actions { width: 42; height: 100%; text-wrap: nowrap; text-overflow: ellipsis; }
 #right { width: 1fr; height: 100%; background: $surface; }
 #output { height: 1fr; }
 #nodes, #actions, #right { border: round $primary; }
