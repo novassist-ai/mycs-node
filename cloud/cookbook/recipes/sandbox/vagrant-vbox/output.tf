@@ -9,7 +9,7 @@
 locals {
   version = reverse(split("_", var.bastion_image_name))[0]
 
-  endpoint = "${replace(local.network_env.publicIP, ".", "-")}.sslip.io"
+  endpoint = "${replace(local.network_env.publicIP, ".", "-")}.mycs.appbricks.org"
   endpoint_port = var.bastion_admin_api_port == "443" ? "" : ":${var.bastion_admin_api_port}"
   users    = (length(local.vpn_users) > 0 ? [for u in split(",", local.vpn_users) :
     "* URL: https://${local.endpoint}${local.endpoint_port}/static/~${split("|", u)[0]}\n  User: ${split("|", u)[0]}\n  Password: ${split("|", u)[1]}"

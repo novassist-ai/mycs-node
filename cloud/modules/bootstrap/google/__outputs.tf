@@ -93,7 +93,7 @@ output "bastion_fqdn" {
   value = (var.attach_dns_zone
     ? trimsuffix(google_dns_record_set.vpc-public.0.name, ".")
     : var.bastion_use_fqdn
-      ? "${replace(google_compute_instance.bastion.network_interface.0.access_config.0.nat_ip, ".", "-")}.sslip.io"
+      ? "${replace(google_compute_instance.bastion.network_interface.0.access_config.0.nat_ip, ".", "-")}.mycs.appbricks.org"
       : ""
   )
 }

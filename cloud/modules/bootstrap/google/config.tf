@@ -170,7 +170,7 @@ locals {
         var.vpc_dns_zone
       ] : [
         "*.mycloudspace.io",    // <spaceid>.mycloudspace.io
-        "*.sslip.io",           // lookup ip by IP DNS - 1-1-1-1.sslip.io
+        "*.mycs.appbricks.org", // lookup ip by IP DNS - 1-1-1-1.mycs.appbricks.org
         var.vpc_dns_zone
       ]
   )

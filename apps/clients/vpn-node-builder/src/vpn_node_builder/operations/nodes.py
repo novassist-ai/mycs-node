@@ -58,18 +58,14 @@ def start(target: NodeTarget) -> None:
     deploy(DeployRequest(target))
 
 
-# Nodes of earlier releases have the second name.
-_IP_ADDRESS_NAMES = ("*.sslip.io", "*.mycs.appbricks.org")
-
-
 def ssh_host_for_address(address: str | None, instance_ip: str | None) -> str:
     """Return the host name for SSH.
 
-    Some names contain an IP address, for example ``1-2-3-4.sslip.io``. For
-    these names, connect to the IP address of the VM.
+    The names of ``*.mycs.appbricks.org`` contain an IP address. For these
+    names, connect to the IP address of the VM.
     """
     addr = address or ""
-    if any(fnmatch.fnmatch(addr, pattern) for pattern in _IP_ADDRESS_NAMES):
+    if fnmatch.fnmatch(addr, "*.mycs.appbricks.org"):
         return instance_ip or addr
     return addr or (instance_ip or "")
 
