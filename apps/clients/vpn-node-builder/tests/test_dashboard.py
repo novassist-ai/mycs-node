@@ -546,6 +546,45 @@ def test_a_new_directory_has_the_name_that_the_user_knows(
     dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=_make_empty)
 
 
+def test_only_the_form_of_a_dialog_scrolls(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        long_text = "line\n" * 60
+        dialogs = (
+            "c",
+            "v",
+            "n",
+            "d",
+            ConfirmDialog(long_text, yes="Destroy", expected="us-east-1"),
+            MessageDialog("Last error", long_text),
+        )
+        for dialog in dialogs:
+            await s.pilot.resize_terminal(120, 40)
+            if isinstance(dialog, str):
+                await s.pilot.press(dialog)
+            else:
+                s.app.push_screen(dialog)
+            await s.pilot.pause()
+            # The user can also make the window smaller while the dialog is open.
+            await s.pilot.resize_terminal(80, 24)
+            await s.pilot.pause()
+            screen = s.app.screen
+            box = screen.query_one(".dialog")
+            assert box.max_scroll_y == 0
+            buttons = screen.query(".buttons Button")
+            assert all(box.content_region.contains_region(button.region) for button in buttons)
+            if dialog != "d":  # This form is short.
+                form = screen.query_one(".form")
+                assert form.max_scroll_y > 0
+                before = [button.region for button in buttons]
+                form.scroll_end(animate=False)
+                await s.pilot.pause()
+                assert [button.region for button in buttons] == before
+            await s.pilot.press("escape")
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
 def test_credentials_dialog_for_a_project_with_nodes(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         await s.ready()

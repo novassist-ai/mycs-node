@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 
 from textual import on
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal
 from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Collapsible, Input, Label, Select, Static
 
@@ -22,6 +22,8 @@ class SettingsDialog(Dialog[bool]):
     if it raises an error, so that the user does not lose the input.
     """
 
+    WIDE = True
+
     def __init__(
         self,
         title: str,
@@ -30,9 +32,7 @@ class SettingsDialog(Dialog[bool]):
         values: Mapping[str, str],
         save: Callable[[dict[str, str]], None],
     ) -> None:
-        super().__init__()
-        self._title = title
-        self._hint = hint
+        super().__init__(title, hint)
         self._groups = groups
         self._save = save
         self._old = {
@@ -41,30 +41,23 @@ class SettingsDialog(Dialog[bool]):
             for setting in group.settings
         }
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog wide settings"):
-            yield Label(self._title, markup=False, classes="heading")
-            yield Label(self._hint, markup=False, classes="hint")
-            with VerticalScroll(can_focus=False):
-                for group in self._groups:
-                    if group.advanced:
-                        yield Collapsible(*self._group_widgets(group), title=group.title)
-                    else:
-                        yield Label(group.title, markup=False, classes="heading")
-                        yield from self._group_widgets(group)
-                yield from self.compose_options()
-            # These stay visible below the scrolled settings.
-            yield Static(id="problem", markup=False)
-            with Horizontal(classes="buttons"):
-                yield Button("Save", id="save", variant="primary")
-                yield Button("Cancel", id="cancel")
+    def compose_form(self) -> ComposeResult:
+        for group in self._groups:
+            if group.advanced:
+                yield Collapsible(*self._group_widgets(group), title=group.title)
+            else:
+                yield Label(group.title, markup=False, classes="heading")
+                yield from self._group_widgets(group)
+
+    def compose_status(self) -> ComposeResult:
+        yield Static(id="problem", markup=False)
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button("Save", id="save", variant="primary")
+        yield from super().compose_buttons()
 
     def on_mount(self) -> None:
         self.query(".setting Input, .setting Select").first().focus()
-
-    def compose_options(self) -> ComposeResult:
-        """Add more widgets after the settings."""
-        yield from ()
 
     def _group_widgets(self, group: SettingGroup) -> Iterator[Widget]:
         if group.hint:
@@ -137,7 +130,8 @@ class CredentialsDialog(SettingsDialog):
         self._unique = unique
         self._can_change = can_change
 
-    def compose_options(self) -> ComposeResult:
+    def compose_form(self) -> ComposeResult:
+        yield from super().compose_form()
         yield Label("Terraform state", classes="heading")
         yield Checkbox(
             "Add a unique ending to the bucket name",

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from rich.markup import escape
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -20,9 +19,63 @@ from vpn_node_builder.operations.target import NodeTarget
 
 
 class Dialog[Result](ModalScreen[Result | None]):
-    """A dialog that returns None when the user cancels it."""
+    """A dialog that returns None when the user cancels it.
+
+    Only the form scrolls. The title, the status and the buttons are always
+    visible. A subclass supplies the widgets of these parts.
+    """
 
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    WIDE = False
+    # True if the form contains only text, which the user scrolls with the keys.
+    FOCUS_FORM = False
+
+    def __init__(self, title: str = "", hint: str = "") -> None:
+        super().__init__()
+        self._title = title
+        self._hint = hint
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog wide" if self.WIDE else "dialog"):
+            if self._title:
+                with Vertical(classes="header"):
+                    yield Label(self._title, markup=False, classes="heading")
+                    if self._hint:
+                        yield Label(self._hint, markup=False, classes="hint")
+            with VerticalScroll(classes="form", can_focus=self.FOCUS_FORM):
+                yield from self.compose_form()
+            yield from self.compose_status()
+            with Horizontal(classes="buttons"):
+                yield from self.compose_buttons()
+
+    def compose_form(self) -> ComposeResult:
+        """Supply the widgets that scroll."""
+        yield from ()
+
+    def compose_status(self) -> ComposeResult:
+        """Supply the widgets between the form and the buttons."""
+        yield from ()
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button("Cancel", id="cancel")
+
+    def on_mount(self) -> None:
+        self.screen_layout_refresh_signal.subscribe(self, lambda _: self._limit_form())
+
+    def _limit_form(self) -> None:
+        """Give the form the height that the other parts do not use.
+
+        CSS cannot do this for a dialog that is also small when its form is small.
+        """
+        box = self.query_one(".dialog")
+        form = self.query_one(".form")
+        others = sum(
+            part.outer_size.height + part.styles.margin.height
+            for part in box.children
+            if part is not form
+        )
+        free = self.size.height - box.gutter.height - form.styles.margin.height - others
+        form.styles.max_height = max(free, 1)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -35,6 +88,8 @@ class Dialog[Result](ModalScreen[Result | None]):
 class ConfirmDialog(Dialog[bool]):
     """Ask for a yes. With ``expected``, the user must also type that text."""
 
+    FOCUS_FORM = True
+
     def __init__(self, text: str, *, yes: str, no: str = "Cancel", expected: str = "") -> None:
         super().__init__()
         self._text = text
@@ -42,20 +97,22 @@ class ConfirmDialog(Dialog[bool]):
         self._no = no
         self._expected = expected
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="dialog"):
-            yield Label(self._text, markup=False)
-            if self._expected:
-                yield Label(f"To continue, type: {self._expected}", markup=False, classes="hint")
-                yield Input(id="typed")
-            with Horizontal(classes="buttons"):
-                yield Button(
-                    self._yes,
-                    id="yes",
-                    variant="error" if self._expected else "primary",
-                    disabled=bool(self._expected),
-                )
-                yield Button(self._no, id="cancel")
+    def compose_form(self) -> ComposeResult:
+        yield Label(self._text, markup=False)
+
+    def compose_status(self) -> ComposeResult:
+        if self._expected:
+            yield Label(f"To continue, type: {self._expected}", markup=False, classes="hint")
+            yield Input(id="typed")
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button(
+            self._yes,
+            id="yes",
+            variant="error" if self._expected else "primary",
+            disabled=bool(self._expected),
+        )
+        yield Button(self._no, id="cancel")
 
     def on_mount(self) -> None:
         self.query_one("#typed" if self._expected else "#cancel").focus()
@@ -72,40 +129,38 @@ class ConfirmDialog(Dialog[bool]):
 class MessageDialog(Dialog[bool]):
     """Show a text until the user closes it."""
 
+    FOCUS_FORM = True
+
     def __init__(self, title: str, text: str) -> None:
-        super().__init__()
-        self._title = title
+        super().__init__(title)
         self._text = text
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="dialog"):
-            yield Label(f"[b]{escape(self._title)}[/b]")
-            yield Label(self._text, markup=False)
-            with Horizontal(classes="buttons"):
-                yield Button("Close", id="cancel", variant="primary")
+    def compose_form(self) -> ComposeResult:
+        yield Label(self._text, markup=False)
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button("Close", id="cancel", variant="primary")
 
 
 class ChoiceDialog(Dialog[str]):
     """Select one value from a list."""
 
     def __init__(self, title: str, choices: Iterable[str], *, yes: str) -> None:
-        super().__init__()
-        self._title = title
+        super().__init__(title)
         self._choices = list(choices)
         self._yes = yes
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            yield Label(f"[b]{escape(self._title)}[/b]")
-            yield Select(
-                [(choice, choice) for choice in self._choices],
-                value=self._choices[0],
-                allow_blank=False,
-                id="choice",
-            )
-            with Horizontal(classes="buttons"):
-                yield Button(self._yes, id="yes", variant="primary")
-                yield Button("Cancel", id="cancel")
+    def compose_form(self) -> ComposeResult:
+        yield Select(
+            [(choice, choice) for choice in self._choices],
+            value=self._choices[0],
+            allow_blank=False,
+            id="choice",
+        )
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button(self._yes, id="yes", variant="primary")
+        yield from super().compose_buttons()
 
     @on(Button.Pressed, "#yes")
     def _accept(self) -> None:
@@ -115,14 +170,16 @@ class ChoiceDialog(Dialog[str]):
 class VpnUserDialog(Dialog[tuple[str, str]]):
     """Ask for the name and the password of a VPN user."""
 
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
-            yield Label("[b]Download VPN configuration[/b]")
-            yield Input(placeholder="VPN user name", id="user")
-            yield Input(placeholder="VPN password", password=True, id="password")
-            with Horizontal(classes="buttons"):
-                yield Button("Download", id="yes", variant="primary", disabled=True)
-                yield Button("Cancel", id="cancel")
+    def __init__(self) -> None:
+        super().__init__("Download VPN configuration")
+
+    def compose_form(self) -> ComposeResult:
+        yield Input(placeholder="VPN user name", id="user")
+        yield Input(placeholder="VPN password", password=True, id="password")
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button("Download", id="yes", variant="primary", disabled=True)
+        yield from super().compose_buttons()
 
     def _values(self) -> tuple[str, str]:
         user = self.query_one("#user", Input).value.strip()
@@ -163,6 +220,8 @@ class DeployDialog(Dialog[DeployRequest]):
     ``keep_idle``, the node has an idle setting that the deploy can keep.
     """
 
+    WIDE = True
+
     def __init__(
         self,
         title: str,
@@ -172,41 +231,41 @@ class DeployDialog(Dialog[DeployRequest]):
         keep_idle: bool = False,
         choices: DeployChoices | None = None,
     ) -> None:
-        super().__init__()
-        self._title = title
+        super().__init__(title)
         self._debug = debug
         self._base = base
         self._keep_idle = keep_idle
         self._choices = choices
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(classes="dialog wide"):
-            yield Label(f"[b]{escape(self._title)}[/b]")
-            if self._choices:
-                types = [*self._choices.recipes, _OTHER]
-                yield Label("Node type")
-                yield Select([(name, name) for name in types], id="type", prompt="Select")
-                yield Input(placeholder="node[@cloud]:cookbook:recipe", id="other")
-                yield Label("Cloud")
-                yield Select([], id="cloud", prompt="Select")
-                missing = ", ".join(self._choices.clouds_without_credentials)
-                if missing:
-                    yield Label(f"No credentials in cloud-creds.sh: {missing}", classes="hint")
-                yield Label("Region (open the list and type to search)", id="region-label")
-                yield Select([], id="region", prompt="Select a cloud first", disabled=True)
-            if self._keep_idle:
-                yield Checkbox("Never stop when idle (off: keep the current setting)", id="idle")
-            else:
-                yield Checkbox("Stop the node when it has no clients", value=True, id="idle")
-            with Collapsible(title="Advanced options"):
-                yield Checkbox("Delete the local Terraform files first (-c)", id="clean")
-                yield Checkbox("Initialize Terraform again (-i)", id="init")
-                yield Checkbox("Show the inputs from a different node (--dev)", id="dev")
-            yield Static(id="command", markup=False)
-            with Horizontal(classes="buttons"):
-                yield Button("Show the plan first", id="plan", variant="primary")
-                yield Button("Deploy now", id="deploy", variant="warning")
-                yield Button("Cancel", id="cancel")
+    def compose_form(self) -> ComposeResult:
+        if self._choices:
+            types = [*self._choices.recipes, _OTHER]
+            yield Label("Node type")
+            yield Select([(name, name) for name in types], id="type", prompt="Select")
+            yield Input(placeholder="node[@cloud]:cookbook:recipe", id="other")
+            yield Label("Cloud")
+            yield Select([], id="cloud", prompt="Select")
+            missing = ", ".join(self._choices.clouds_without_credentials)
+            if missing:
+                yield Label(f"No credentials in cloud-creds.sh: {missing}", classes="hint")
+            yield Label("Region (open the list and type to search)", id="region-label")
+            yield Select([], id="region", prompt="Select a cloud first", disabled=True)
+        if self._keep_idle:
+            yield Checkbox("Never stop when idle (off: keep the current setting)", id="idle")
+        else:
+            yield Checkbox("Stop the node when it has no clients", value=True, id="idle")
+        with Collapsible(title="Advanced options"):
+            yield Checkbox("Delete the local Terraform files first (-c)", id="clean")
+            yield Checkbox("Initialize Terraform again (-i)", id="init")
+            yield Checkbox("Show the inputs from a different node (--dev)", id="dev")
+
+    def compose_status(self) -> ComposeResult:
+        yield Static(id="command", markup=False)
+
+    def compose_buttons(self) -> ComposeResult:
+        yield Button("Show the plan first", id="plan", variant="primary")
+        yield Button("Deploy now", id="deploy", variant="warning")
+        yield from super().compose_buttons()
 
     def on_mount(self) -> None:
         if self._choices:

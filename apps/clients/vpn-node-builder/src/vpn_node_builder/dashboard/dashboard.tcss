@@ -15,7 +15,7 @@
 
 Dialog { align: center middle; }
 .dialog {
-    width: 72; max-width: 95%; height: auto; max-height: 95%;
+    width: 72; max-width: 95%; height: auto; max-height: 100%;
     padding: 1 2; border: round $accent; background: $surface;
 }
 .dialog.wide { width: 84; }
@@ -25,9 +25,10 @@ Dialog { align: center middle; }
 .dialog .buttons Button { margin-right: 2; }
 .dialog #command { margin-top: 1; color: $text-accent; }
 .dialog .heading { text-style: bold; }
-.dialog.settings { height: 95%; max-height: 38; }
-.dialog VerticalScroll { height: 1fr; margin-top: 1; }
-.dialog VerticalScroll .heading { margin-top: 1; }
+/* Dialog._limit_form sets the maximum height. */
+.dialog .form { height: auto; }
+.dialog .header { height: auto; margin-bottom: 1; }
+.dialog .form .heading { margin-top: 1; }
 .dialog .setting { height: 1; }
 .dialog .setting Label { width: 26; }
 .dialog .setting Input, .dialog .setting Select { width: 1fr; }
