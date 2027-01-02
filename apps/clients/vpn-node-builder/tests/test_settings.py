@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from vpn_node_builder.operations.deployment import Deployment
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.terraform import backend
 
+COOKBOOK = Path(__file__).resolve().parents[4] / "cloud" / "cookbook"
 NO_SUFFIX: dict[str, str] = {}
 SUFFIX = {"VPNB_STATE_SUFFIX": "3fa9c1"}
 
@@ -38,11 +40,46 @@ def test_write_exports_keeps_the_value_and_the_other_lines(tmp_path: Path, value
 
 def test_write_exports_does_not_damage_a_difficult_file(tmp_path: Path) -> None:
     path = tmp_path / "build-vars.sh"
-    for text in ('export A="one\ntwo"\n', "if true; then\nexport A=1\nfi\n"):
+    texts = (
+        'export A="one\ntwo"\n',
+        "if true; then\nexport A=1\nfi\n",
+        # The other variables and commands in these lines must not disappear.
+        "export A=1 B=2\n",
+        "export A=1; export B=2\n",
+        "export A=1 \\\n  B=2\n",
+    )
+    for text in texts:
         path.write_text(text)
-        with pytest.raises(VpnNodeBuilderError, match="Could not change A"):
-            write_exports(path, {"A": None if "if" in text else "new"})
-        assert path.read_text() == text
+        for value in (None, "new") if "if" not in text else (None,):
+            with pytest.raises(VpnNodeBuilderError, match="Could not change A"):
+                write_exports(path, {"A": value})
+            assert path.read_text() == text
+
+
+def test_write_exports_keeps_the_comment_of_a_line(tmp_path: Path) -> None:
+    path = tmp_path / "build-vars.sh"
+    path.write_text("  A=\"1 # 2\"  # Don't delete\n")
+    write_exports(path, {"A": "x # y"})
+    assert path.read_text() == "  export A='x # y'  # Don't delete\n"
+    write_exports(path, {"A": None})
+    assert path.read_text() == "#  export A='x # y'  # Don't delete\n"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure", "google"])
+def test_defaults_are_the_defaults_of_the_recipes(cloud: str) -> None:
+    recipe = COOKBOOK / "recipes" / "sandbox" / cloud
+    files = [COOKBOOK / "common" / "sandbox" / "input.tf", *recipe.glob("*.tf")]
+    found = {}
+    for path in files:
+        # Each part of the text starts with the name of one variable.
+        for part in path.read_text().split('\nvariable "')[1:]:
+            default = re.search(r'^\s*default\s*=\s*"?([^"\n]*)', part, re.MULTILINE)
+            found[part.split('"')[0]] = default and default[1]
+    for group in settings.DEPLOYMENT_SETTINGS:
+        for setting in group.settings:
+            # vpnb always sets the VPN type.
+            if setting.default and setting.name != "TF_VAR_vpn_type":
+                assert found[setting.name.removeprefix("TF_VAR_")] == setting.default
 
 
 def _workspace(tmp_path: Path) -> SimpleNamespace:
@@ -54,9 +91,9 @@ def test_google_key_file_gets_its_full_path(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     changes = {"GOOGLE_PROJECT": "p", "GOOGLE_CREDENTIALS": "key.json"}
     with pytest.raises(VpnNodeBuilderError, match="no Google key file"):
-        settings.save_credentials(workspace, changes, changes, unique_bucket=False)
+        settings.save_credentials(workspace, {}, changes, unique_bucket=False)
     (tmp_path / "key.json").touch()
-    settings.save_credentials(workspace, changes, changes, unique_bucket=False)
+    settings.save_credentials(workspace, {}, changes, unique_bucket=False)
     environ = source_shell_files([tmp_path / "cloud-creds.sh"], environ={})
     assert environ["GOOGLE_CREDENTIALS"] == str(tmp_path / "key.json")
 

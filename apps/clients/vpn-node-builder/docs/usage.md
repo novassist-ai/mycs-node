@@ -188,8 +188,9 @@ destroy all nodes, you must type the workspace name.
   replace the VM.
 
 `vpnb` changes only the lines of the values that you change. It keeps your comments and all
-other lines. If it cannot change a line, for example a value with more than one line, it shows
-an error and does not change the file.
+other lines. It cannot change a line that also does something else, for example a line that sets
+two variables, or a value with more than one line. Then it shows an error and does not change the
+file. Use a text editor for these lines.
 
 ### Failed deployments
 

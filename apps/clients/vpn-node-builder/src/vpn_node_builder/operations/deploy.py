@@ -136,7 +136,8 @@ def _load_inputs(deployment: Deployment, *, show_values: bool) -> None:
 
 def _init_if_necessary(deployment: Deployment, request: DeployRequest) -> None:
     """Initialize Terraform if the user asks for it, or if its files are not correct."""
-    storage_changed = deployment.state_storage_changed()
+    # Do this before the clean, which deletes the name of the last state storage.
+    storage_changed = deployment.check_state_storage()
     if request.clean:
         debug_step("clean terraform workspace context")
         for path in deployment.run_dir.glob(".terraform*"):

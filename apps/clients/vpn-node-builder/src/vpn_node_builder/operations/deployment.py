@@ -69,11 +69,11 @@ class Deployment:
             environ=self.environ,
         )
 
-    def state_storage_changed(self) -> bool:
-        """True if the settings give a different state storage than the last init used.
+    def check_state_storage(self) -> bool:
+        """Return True if the last ``terraform init`` used a different state storage.
 
-        Stop if there is a node. Terraform would not find its state, and then
-        could not change or destroy it.
+        Raise if there is also a node. Terraform would not find its state, and
+        then could not change or destroy it.
         """
         old = cached_state_storage(self.run_dir)
         if old is None or self.recipe.backend not in CLOUD_BACKEND.values():
@@ -90,7 +90,7 @@ class Deployment:
 
     def init_terraform(self) -> None:
         """Run ``terraform init``. Call :meth:`set_region` first."""
-        self.state_storage_changed()
+        self.check_state_storage()
         terraform_init(
             node_type=self.recipe.node_type,
             region=self.target.region,

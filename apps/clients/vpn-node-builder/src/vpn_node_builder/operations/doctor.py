@@ -17,6 +17,7 @@ from vpn_node_builder.core.environment import (
     CLOUD_CREDS_FILENAME,
     check_tools,
 )
+from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.eula import is_eula_accepted
 from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.paths import (
@@ -208,12 +209,17 @@ def doctor() -> None:
 
     # --- derived names ---
     _section("state storage (derived, region-bound)")
-    _item("s3 / gcs bucket", state_bucket_name(folder, "<region>", environ))
-    _item(
-        "azure",
-        f"account vpnb{folder}<region>{state_suffix(environ)}, "
-        f"container {azure_container_name(folder)}",
-    )
+    try:
+        suffix = state_suffix(environ)
+    except VpnNodeBuilderError as exc:
+        _bullet(str(exc))
+        hints.append(str(exc))
+    else:
+        _item("s3 / gcs bucket", state_bucket_name(folder, "<region>", environ))
+        _item(
+            "azure",
+            f"account vpnb{folder}<region>{suffix}, container {azure_container_name(folder)}",
+        )
 
     _section("vpn vpc names (derived)")
     if configs:

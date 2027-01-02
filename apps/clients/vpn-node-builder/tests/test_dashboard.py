@@ -585,6 +585,47 @@ def test_settings_dialog_changes_build_vars(tmp_path, monkeypatch) -> None:
     dashboard_test(tmp_path, monkeypatch, steps, prepare=prepare)
 
 
+def test_settings_dialog_ignores_spaces_that_the_fields_remove(tmp_path, monkeypatch) -> None:
+    text = "export KEY='two\nlines\n'\nexport SPACE=' a '\nLOCAL=1\n"
+
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("v")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        # The file does not export this variable, so its value is not known.
+        assert not dialog.query("#LOCAL")
+        dialog.query_one("#save", Button).press()
+        await s.pilot.pause()
+        assert s.app.screen is not dialog
+        assert (s.project / "build-vars.sh").read_text() == text
+
+    def prepare(project: Path) -> None:
+        (project / "build-vars.sh").write_text(text)
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=prepare)
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [("export VPNB_STATE_SUFFIX=No_Good\n", "maximum of 8"), ("if\n", "syntax error")],
+)
+def test_an_error_in_a_file_does_not_close_the_dashboard(
+    tmp_path, monkeypatch, line: str, message: str
+) -> None:
+    async def steps(s: Session) -> None:
+        # The dashboard opens the credentials automatically.
+        await s.until(lambda: isinstance(s.app.screen, MessageDialog))
+        text = " ".join(str(label.content) for label in s.app.screen.query(Static))
+        assert message in text
+
+    def prepare(project: Path) -> None:
+        (project / "cloud-creds.sh").write_text("")
+        (project / "build-vars.sh").write_text(line)
+
+    dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=prepare)
+
+
 def test_eula_dialog(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         monkeypatch.delenv("VPNB_SKIP_EULA")

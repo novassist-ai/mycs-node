@@ -23,6 +23,16 @@ def test_top_level_help_omits_bastion_image(monkeypatch) -> None:
     assert "image pattern" not in result.stdout
 
 
+def test_doctor_continues_after_an_incorrect_state_suffix(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("VPNB_STATE_SUFFIX", "No_Good")
+    monkeypatch.setenv("VPNB_SKIP_EULA", "1")
+    result = CliRunner().invoke(app, ["doctor"])
+    assert result.exit_code == 0
+    assert "VPNB_STATE_SUFFIX can have only" in result.stdout
+    assert "vpn vpc names" in result.stdout
+
+
 def test_doctor_shows_bastion_image_pattern(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TF_VAR_bastion_image_name", "mycs-node-image_*.*.*-dev.*")

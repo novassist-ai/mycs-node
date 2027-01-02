@@ -68,7 +68,7 @@ from vpn_node_builder.operations import (
 from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
 from vpn_node_builder.operations.target import NodeTarget, command_line
-from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV, state_bucket_name, state_suffix
+from vpn_node_builder.terraform.backend import state_bucket_name, state_suffix
 
 
 @contextmanager
@@ -219,24 +219,18 @@ class Dashboard(App[None]):
         has_files = _has_control_files(self.workspace.working_dir)
         if is_new and is_idle and has_files and not self._credentials_offered:
             self._credentials_offered = True
-            self._do_credentials()
+            self.action_start("credentials")
 
     def _do_credentials(self) -> None:
         workspace = self.workspace
         assert workspace is not None
-        environ = load_soft_environ(workspace.working_dir)
-        names = [setting.name for group in settings.CREDENTIALS for setting in group.settings]
-
-        def save(changes: dict[str, str], unique_bucket: bool) -> None:
-            values = {name: environ.get(name, "") for name in (*names, STATE_SUFFIX_ENV)}
-            settings.save_credentials(
-                workspace, values | changes, changes, unique_bucket=unique_bucket
-            )
-
+        environ = settings.load_values(workspace)
         dialog = CredentialsDialog(
             settings.CREDENTIALS,
             environ,
-            save,
+            lambda changes, unique_bucket: settings.save_credentials(
+                workspace, environ, changes, unique_bucket=unique_bucket
+            ),
             bucket=state_bucket_name(deployment_folder(workspace, environ), "<region>", environ),
             unique=bool(state_suffix(environ)),
             can_change=settings.can_change_bucket(workspace),
@@ -246,12 +240,13 @@ class Dashboard(App[None]):
     def _do_settings(self) -> None:
         workspace = self.workspace
         assert workspace is not None
+        environ = settings.load_values(workspace)
         dialog = SettingsDialog(
             "Deployment settings",
             "vpnb writes the values to build-vars.sh. A node that exists changes only when you "
             "deploy it. Show its plan first, because some changes replace the VM.",
-            settings.deployment_settings(workspace),
-            load_soft_environ(workspace.working_dir),
+            settings.deployment_settings(workspace, environ),
+            environ,
             lambda changes: settings.save_deployment_settings(workspace, changes),
         )
         self.push_screen(dialog, self._settings_closed)
@@ -369,7 +364,11 @@ class Dashboard(App[None]):
         elif action.needs_files and not _has_control_files(self.workspace.working_dir):
             self._offer_init()
         else:
-            getattr(self, f"_do_{action_id}")(*arguments)
+            try:
+                getattr(self, f"_do_{action_id}")(*arguments)
+            except (VpnNodeBuilderError, OSError, UnicodeError) as exc:
+                # For example, a configuration file with an error. The dashboard must stay open.
+                self.push_screen(MessageDialog(f"{action.label} is not possible", error_text(exc)))
 
     def _command(
         self, action_id: str, target: NodeTarget | None = None, options: Sequence[str] = ()
@@ -557,7 +556,7 @@ class Dashboard(App[None]):
     def _do_regions(self) -> None:
         clouds = configured_clouds(self.environ)
         if not clouds:
-            self.notify("Set the credentials of a cloud in cloud-creds.sh.", severity="warning")
+            self.notify("Press c to set the credentials of a cloud.", severity="warning")
             return
 
         def closed(cloud: str | None) -> None:

@@ -14,12 +14,14 @@ from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, missing_cred
 from vpn_node_builder.core.environment import (
     BUILD_VARS_FILENAME,
     CLOUD_CREDS_FILENAME,
+    CONTROL_FILENAMES,
     parse_shell_exports,
+    source_shell_files,
 )
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.vpn_type import SUPPORTED_VPN_TYPES, VPN_TYPE_VAR
 from vpn_node_builder.core.workspace import WorkspaceContext
-from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV
+from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV, state_suffix
 
 _NUMBER = r"[0-9]+"
 _DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]"
@@ -30,7 +32,7 @@ _TRUE_FALSE = ("true", "false")
 
 @dataclass(frozen=True)
 class Setting:
-    """One variable. ``default`` is the value of the recipes when it is not set."""
+    """One variable. ``default`` is the value of a cloud node when it is not set."""
 
     name: str
     label: str
@@ -129,36 +131,44 @@ DEPLOYMENT_SETTINGS = (
 )
 
 
-def deployment_settings(workspace: WorkspaceContext) -> tuple[SettingGroup, ...]:
-    """Return the known settings, and the other variables of ``build-vars.sh``."""
+def load_values(workspace: WorkspaceContext) -> dict[str, str]:
+    """Return the variables of the two files. Raise if bash finds an error in them."""
+    return source_shell_files([workspace.working_dir / name for name in CONTROL_FILENAMES])
+
+
+def deployment_settings(
+    workspace: WorkspaceContext, environ: Mapping[str, str]
+) -> tuple[SettingGroup, ...]:
+    """Return the known settings, and the other variables of ``build-vars.sh``.
+
+    ``environ`` has the values of the files. It does not have a variable that
+    the file sets without ``export``, and thus the user cannot change it here.
+    """
     known = {setting.name for group in DEPLOYMENT_SETTINGS for setting in group.settings}
     # vpnb makes the name itself. The credentials dialog sets the suffix.
     known |= {"TF_VAR_name", STATE_SUFFIX_ENV}
     text = (workspace.working_dir / BUILD_VARS_FILENAME).read_text(encoding="utf-8")
-    others = tuple(Setting(name, name) for name in parse_shell_exports(text) if name not in known)
+    others = tuple(
+        Setting(name, name)
+        for name in parse_shell_exports(text)
+        if name in environ and name not in known
+    )
     if not others:
         return DEPLOYMENT_SETTINGS
     group = SettingGroup(f"Other variables in {BUILD_VARS_FILENAME}", others, advanced=True)
     return (*DEPLOYMENT_SETTINGS, group)
 
 
-def invalid_settings(
-    groups: tuple[SettingGroup, ...], changes: Mapping[str, str]
-) -> list[str]:
-    """Return the labels of the new values that are not correct."""
-    return [
+def save_deployment_settings(workspace: WorkspaceContext, changes: Mapping[str, str]) -> None:
+    """Write the new values to ``build-vars.sh``. An empty value selects the default."""
+    invalid = [
         setting.label
-        for group in groups
+        for group in DEPLOYMENT_SETTINGS
         for setting in group.settings
         if setting.pattern
         and changes.get(setting.name)
         and not re.fullmatch(setting.pattern, changes[setting.name])
     ]
-
-
-def save_deployment_settings(workspace: WorkspaceContext, changes: Mapping[str, str]) -> None:
-    """Write the new values to ``build-vars.sh``. An empty value selects the default."""
-    invalid = invalid_settings(deployment_settings(workspace), changes)
     if invalid:
         raise VpnNodeBuilderError(f"These values are not correct: {', '.join(invalid)}.")
     _write_build_vars(workspace, {name: value or None for name, value in changes.items()})
@@ -166,36 +176,41 @@ def save_deployment_settings(workspace: WorkspaceContext, changes: Mapping[str, 
 
 def save_credentials(
     workspace: WorkspaceContext,
-    values: Mapping[str, str],
+    environ: Mapping[str, str],
     changes: Mapping[str, str],
     *,
     unique_bucket: bool,
 ) -> None:
     """Write the new credentials, and set or remove the suffix of the state storage.
 
-    ``values`` are all credentials, with the changes.
+    ``environ`` has the values of the files before the changes.
     """
     for cloud, required in REQUIRED_CREDENTIALS.items():
-        missing = missing_credentials(cloud, dict(values))
+        missing = missing_credentials(cloud, {**environ, **changes})
         if missing and len(missing) < len(required):
             raise VpnNodeBuilderError(f"Set all values of {cloud}, or none: {', '.join(missing)}.")
-    changes = dict(changes)
-    key_file = changes.get("GOOGLE_CREDENTIALS")
-    if key_file:
-        # Terraform runs in a different directory, and thus needs the full path.
-        path = workspace.working_dir / Path(key_file).expanduser()
-        if not path.is_file():
-            raise VpnNodeBuilderError(
-                f"There is no Google key file at {path}. Put the file in the project directory."
-            )
-        changes["GOOGLE_CREDENTIALS"] = str(path)
+    change_bucket = unique_bucket != bool(state_suffix(environ))
+    if change_bucket and not can_change_bucket(workspace):
+        raise VpnNodeBuilderError("Destroy all nodes before you change the bucket name.")
 
-    if unique_bucket != bool(values.get(STATE_SUFFIX_ENV)):
-        if not can_change_bucket(workspace):
-            raise VpnNodeBuilderError("Destroy all nodes before you change the bucket name.")
+    changes = dict(changes)
+    if changes.get("GOOGLE_CREDENTIALS"):
+        changes["GOOGLE_CREDENTIALS"] = _key_file_path(workspace, changes["GOOGLE_CREDENTIALS"])
+    write_exports(workspace.working_dir / CLOUD_CREDS_FILENAME, changes)
+    # Do this last. If it fails, the user can save again with the same result.
+    if change_bucket:
         suffix = secrets.token_hex(3) if unique_bucket else None
         _write_build_vars(workspace, {STATE_SUFFIX_ENV: suffix})
-    write_exports(workspace.working_dir / CLOUD_CREDS_FILENAME, changes)
+
+
+def _key_file_path(workspace: WorkspaceContext, name: str) -> str:
+    """Return the full path, because Terraform runs in a different directory."""
+    path = workspace.working_dir / Path(name).expanduser()
+    if not path.is_file():
+        raise VpnNodeBuilderError(
+            f"There is no Google key file at {path}. Put the file in the project directory."
+        )
+    return str(path)
 
 
 def can_change_bucket(workspace: WorkspaceContext) -> bool:

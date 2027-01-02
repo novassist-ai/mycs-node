@@ -81,10 +81,20 @@ def state_storage_name(
     return name(base_name, region, environ)
 
 
-def _listed_buckets(listing: str) -> set[str]:
-    """Return the bucket names from ``aws s3 ls`` or ``gsutil ls``."""
-    last_words = (line.split()[-1] for line in listing.splitlines() if line.strip())
-    return {word.rstrip("/").split("/")[-1] for word in last_words}
+def _bucket_exists(
+    backend: str, bucket: str, environ: Mapping[str, str], *, check: bool = False
+) -> bool | None:
+    """Look for the s3 / gcs bucket in the account of the user.
+
+    If the cloud does not give the list, return None, or raise with ``check``.
+    """
+    command = ["aws", "s3", "ls"] if backend == "s3" else ["gsutil", "ls"]
+    listed = run_cmd(command, environ=dict(environ), check=check)
+    if listed.returncode != 0:
+        return None
+    # The last word of a line is "name" (aws) or "gs://name/" (gsutil).
+    last_words = (line.split()[-1] for line in listed.stdout.splitlines() if line.strip())
+    return bucket in {word.rstrip("/").split("/")[-1] for word in last_words}
 
 
 def state_key(node_type: str) -> str:
@@ -163,8 +173,7 @@ def ensure_backend_resources(
         ensure_cloud_cli("aws", session, environ)
         bucket = state_bucket_name(base_name, region, environ)
         debug_step(f"ensure S3 state bucket s3://{bucket} (region={region})")
-        listed = run_cmd(["aws", "s3", "ls"], environ=dict(environ), check=False)
-        if bucket not in _listed_buckets(listed.stdout):
+        if not _bucket_exists(backend, bucket, environ):
             debug_detail(f"creating bucket s3://{bucket}")
             run_cmd(
                 ["aws", "s3", "mb", f"s3://{bucket}", "--region", str(region)],
@@ -263,9 +272,7 @@ def ensure_backend_resources(
         ensure_cloud_cli("google", session, environ)
         bucket = state_bucket_name(base_name, region, environ)
         debug_step(f"ensure GCS state bucket gs://{bucket} (region={region})")
-        listed = run_cmd(["gsutil", "ls"], environ=dict(environ), check=False)
-        existing = _listed_buckets(listed.stdout)
-        if bucket not in existing:
+        if not _bucket_exists(backend, bucket, environ):
             run_cmd(
                 ["gsutil", "mb", "-l", str(region), f"gs://{bucket}"],
                 environ=dict(environ),
@@ -294,12 +301,8 @@ def probe_state_storage(
     try:
         if backend == "s3":
             ensure_cloud_cli("aws", session, environ)
-            env = dict(environ)
             bucket = state_bucket_name(base_name, region, environ)
-            listed = run_cmd(["aws", "s3", "ls"], environ=env, check=False)
-            if listed.returncode != 0:
-                return "error", (listed.stderr or listed.stdout or "aws s3 ls failed").strip()
-            if bucket in _listed_buckets(listed.stdout):
+            if _bucket_exists(backend, bucket, environ, check=True):
                 return "exists", f"s3://{bucket}"
             return "missing", f"s3://{bucket} (can be created on next deploy -i)"
 
@@ -324,13 +327,8 @@ def probe_state_storage(
 
         # gcs
         ensure_cloud_cli("google", session, environ)
-        env = dict(environ)
         bucket = state_bucket_name(base_name, region, environ)
-        listed = run_cmd(["gsutil", "ls"], environ=env, check=False)
-        if listed.returncode != 0:
-            return "error", (listed.stderr or listed.stdout or "gsutil ls failed").strip()
-        existing = _listed_buckets(listed.stdout)
-        if bucket in existing:
+        if _bucket_exists(backend, bucket, environ, check=True):
             return "exists", f"gs://{bucket}"
         return "missing", f"gs://{bucket} (can be created on next deploy -i)"
     except VpnNodeBuilderError as exc:
@@ -353,9 +351,9 @@ def delete_backend_resources(
     nothing to remove (local / unknown backends, or storage not present).
 
     Notes:
-    - **s3 / gcs**: deletes the ``vpnb-<folder>-<region>`` bucket (force). That
+    - **s3 / gcs**: deletes the bucket of :func:`state_bucket_name` (force). That
       bucket holds every node type deployed to that region.
-    - **azurerm**: deletes the ``vpnb<folder><region>`` storage account (the
+    - **azurerm**: deletes the storage account of :func:`azure_storage_account_name` (the
       per-region "bucket"); the ``default`` resource group is left in place.
     """
     if backend not in {"s3", "azurerm", "gcs"}:
@@ -366,8 +364,7 @@ def delete_backend_resources(
         env = dict(environ)
         bucket = state_bucket_name(base_name, region, environ)
         debug_step(f"delete S3 state bucket s3://{bucket}")
-        listed = run_cmd(["aws", "s3", "ls"], environ=env, check=False)
-        if bucket not in _listed_buckets(listed.stdout):
+        if not _bucket_exists(backend, bucket, environ):
             debug_detail("bucket not found; nothing to delete")
             return None
         run_cmd(
@@ -414,9 +411,7 @@ def delete_backend_resources(
     env = dict(environ)
     bucket = state_bucket_name(base_name, region, environ)
     debug_step(f"delete GCS state bucket gs://{bucket}")
-    listed = run_cmd(["gsutil", "ls"], environ=env, check=False)
-    existing = _listed_buckets(listed.stdout)
-    if bucket not in existing:
+    if not _bucket_exists(backend, bucket, environ):
         return None
     run_cmd(["gsutil", "-m", "rm", "-r", f"gs://{bucket}"], environ=env)
     return f"gs://{bucket}"
@@ -471,21 +466,14 @@ def backend_state_exists(
         if not bucket:
             return None
         ensure_cloud_cli("aws", session, environ)
-        listed = run_cmd(["aws", "s3", "ls"], environ=dict(environ), check=False)
-        if listed.returncode != 0:
-            return None
-        return bucket in _listed_buckets(listed.stdout)
+        return _bucket_exists(backend_type, bucket, environ)
 
     if backend_type == "gcs":
         bucket = config.get("bucket")
         if not bucket:
             return None
         ensure_cloud_cli("google", session, environ)
-        listed = run_cmd(["gsutil", "ls"], environ=dict(environ), check=False)
-        if listed.returncode != 0:
-            return None
-        existing = _listed_buckets(listed.stdout)
-        return bucket in existing
+        return _bucket_exists(backend_type, bucket, environ)
 
     if backend_type == "azurerm":
         account = config.get("storage_account_name")

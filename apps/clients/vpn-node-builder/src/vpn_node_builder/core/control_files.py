@@ -1,7 +1,8 @@
 """Change values in ``cloud-creds.sh`` and ``build-vars.sh``.
 
 These files are bash scripts that the user can also edit. Thus, a change keeps
-all comments and all other lines.
+all comments and all other lines. vpnb changes only a line that sets one
+variable and does nothing else. The user must edit other lines.
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ from pathlib import Path
 from vpn_node_builder.core.environment import source_shell_files
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 
+# A value on one line, with no commands: text, 'text', "text", or a mixture.
+_VALUE = r"""(?:[^\s'"\\;&|<>()`]|\\.|'[^']*'|"(?:\\.|[^"\\])*")*"""
+
 
 def write_exports(
     path: Path, values: Mapping[str, str | None], *, sources: tuple[Path, ...] = ()
@@ -28,7 +32,10 @@ def write_exports(
     old = path.read_text(encoding="utf-8")
     new = old
     for name, value in values.items():
-        new = _set_export(new, name, value)
+        changed = _set_export(new, name, value)
+        if changed is None:
+            raise _cannot_change([name], path)
+        new = changed
     if new == old:
         return
     _test(new, path, values, sources)
@@ -37,22 +44,33 @@ def write_exports(
     path.write_text(new, encoding="utf-8")
 
 
-def _set_export(text: str, name: str, value: str | None) -> str:
-    lines = text.splitlines()
+def _set_export(text: str, name: str, value: str | None) -> str | None:
+    """Return the new text, or None if a line also does something else."""
+    lines = text.removesuffix("\n").split("\n")
     active = _find(lines, rf"\s*(?:export\s+)?{name}=")
     if value is None:
         for index in active:
+            if not _match_export(lines[index], name):
+                return None
             lines[index] = f"#{lines[index]}"
     else:
         line = f"export {name}={shlex.quote(value) if value else ''}"
         comments = _find(lines, rf"\s*#\s*export\s+{name}=")
         if active:
-            lines[active[-1]] = line  # Bash uses the last value.
+            old = _match_export(lines[active[-1]], name)  # Bash uses the last value.
+            if not old:
+                return None
+            lines[active[-1]] = f"{old['indent']}{line}{old['comment']}"
         elif comments:
             lines[comments[0]] = line
         else:
             lines.append(line)
     return "\n".join(lines) + "\n"
+
+
+def _match_export(line: str, name: str) -> re.Match[str] | None:
+    pattern = rf"(?P<indent>\s*)(?:export\s+)?{name}={_VALUE}(?P<comment>\s*|\s+#.*)"
+    return re.fullmatch(pattern, line)
 
 
 def _find(lines: list[str], pattern: str) -> list[int]:
@@ -74,10 +92,14 @@ def _test(
         else:
             wrong = [name for name, value in values.items() if environ.get(name) != value]
     if wrong:
-        raise VpnNodeBuilderError(
-            f"Could not change {', '.join(wrong)} in {path.name}. The file did not change. "
-            "Edit the file with a text editor."
-        )
+        raise _cannot_change(wrong, path)
+
+
+def _cannot_change(names: list[str], path: Path) -> VpnNodeBuilderError:
+    return VpnNodeBuilderError(
+        f"Could not change {', '.join(names)} in {path.name}. The file did not change. "
+        "Edit the file with a text editor."
+    )
 
 
 def _environ(values: Mapping[str, str | None]) -> dict[str, str]:

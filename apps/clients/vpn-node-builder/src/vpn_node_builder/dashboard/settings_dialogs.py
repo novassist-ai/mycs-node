@@ -101,10 +101,11 @@ class SettingsDialog(Dialog[bool]):
     @on(Button.Pressed, "#save")
     def _save_changes(self) -> None:
         new = {name: self._value(name) for name in self._old}
-        changes = {name: value for name, value in new.items() if value != self._old[name]}
+        # The fields remove spaces at the ends. That alone is not a change.
+        changes = {name: value for name, value in new.items() if value != self._old[name].strip()}
         try:
             self._save(changes)
-        except (VpnNodeBuilderError, OSError) as exc:
+        except (VpnNodeBuilderError, OSError, UnicodeError) as exc:
             self.query_one("#problem", Static).update(str(exc))
         else:
             self.dismiss(True)
