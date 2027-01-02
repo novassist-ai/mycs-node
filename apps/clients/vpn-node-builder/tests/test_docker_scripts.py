@@ -37,6 +37,18 @@ def test_get_cloud_image_usage() -> None:
     assert "Usage:" in result.stderr
 
 
+def test_windows_launchers_copy_with_the_same_command() -> None:
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    commands = set()
+    for name in ("vpnb.ps1", "vpnb-dev.ps1", "vpnb.cmd", "vpnb-dev.cmd"):
+        text = (scripts / name).read_text()
+        start = text.index("$d = $env:VPNB_CLIPBOARD_DIR")
+        commands.add(text[start:].splitlines()[0].removesuffix('"'))
+    assert len(commands) == 1
+    # These characters have a special meaning in a batch file.
+    assert not set('"%!') & set(commands.pop())
+
+
 PROFILE = "configs/n/proj.mobileconfig"
 
 # Write the request as vpnb does. In the dashboard, the container continues to run.

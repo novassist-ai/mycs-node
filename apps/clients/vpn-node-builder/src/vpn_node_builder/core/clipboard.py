@@ -1,4 +1,4 @@
-"""Copy a text to the clipboard of a Mac without the help of the terminal."""
+"""Copy a text to the clipboard of the computer without the help of the terminal."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-# The macOS launcher sets this variable when vpnb runs in Docker. The launcher
+# The macOS and Windows launchers set this variable when vpnb runs in Docker. The launcher
 # copies the text in the file, and then deletes the file.
 CLIPBOARD_REQUEST_ENV = "VPNB_CLIPBOARD_REQUEST"
 

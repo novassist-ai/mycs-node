@@ -252,8 +252,8 @@ def _show_copy_result(app: App, *, copied: bool) -> None:
         app.notify("You can paste the text now.", title="Copied")
     else:
         app.notify(
-            "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
-            "you select it, and push Cmd-C.",
+            "If you cannot paste the text, select it while you hold Fn (macOS Terminal), "
+            "Option (iTerm2) or Shift (Windows, Linux). Then copy it.",
             title="The terminal must permit the copy",
             severity="warning",
         )

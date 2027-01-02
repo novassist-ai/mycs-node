@@ -210,14 +210,15 @@ continue, go back to the bottom or push `f`.
 To copy text from the output, select it with the mouse. `vpnb` copies it when you release
 the button. **Copy password** copies the administrator password.
 
-On a Mac, `vpnb` uses the clipboard of the Mac. With Docker, this needs the launcher of the same
-release as the image. In all other cases, the terminal must permit the copy. If a message tells
+On macOS and Windows, `vpnb` uses the clipboard of the computer. With Docker, this needs the
+launcher of the same release as the image. In all other cases, the terminal must permit the copy. If a message tells
 you that the terminal must permit it, and you cannot paste the text:
 
 - **iTerm2**: Set **Settings > General > Selection > Applications in terminal may access
   clipboard**. As an alternative, hold Option while you select the text, and push Cmd-C.
 - **Terminal** of macOS: Update the launcher. As an alternative, push `z` to hide the actions,
   hold Fn while you select the text, and push Cmd-C.
+- **Windows**: Update the launcher. As an alternative, hold Shift while you select the text.
 
 The full text is also in the log file that the output shows.
 

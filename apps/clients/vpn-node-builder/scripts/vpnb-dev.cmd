@@ -40,9 +40,23 @@ if errorlevel 1 (
 if not defined VPNB_WORKSPACE_NAME (
   for %%I in ("%CD%") do set "VPNB_WORKSPACE_NAME=%%~nxI"
 )
-docker run --privileged --rm -it -p 4495:4495 -p 4495:4495/udp -e VPNB_WORKSPACE_NAME=%VPNB_WORKSPACE_NAME% -v "%CD%:/work" -w /work %VPNB_IMAGE% %*
-endlocal
-exit /b %ERRORLEVEL%
+rem A container cannot use the clipboard of Windows. Thus, vpnb writes a text to copy to a
+rem shared directory of this user, and a hidden PowerShell copies the text and deletes the
+rem file. It stops when this script ends. The .ps1 launchers use the same command.
+set "CLIPBOARD_ARGS="
+set "VPNB_CLIPBOARD_OWNER="
+set "VPNB_CLIPBOARD_DIR=%TEMP%\vpnb-%RANDOM%%RANDOM%%RANDOM%"
+where powershell >nul 2>&1
+if errorlevel 1 set "VPNB_CLIPBOARD_DIR="
+if defined VPNB_CLIPBOARD_DIR mkdir "%VPNB_CLIPBOARD_DIR%" >nul 2>&1 || set "VPNB_CLIPBOARD_DIR="
+if defined VPNB_CLIPBOARD_DIR set CLIPBOARD_ARGS=-e VPNB_CLIPBOARD_REQUEST=/run/vpnb-open/clipboard -v "%VPNB_CLIPBOARD_DIR%:/run/vpnb-open"
+rem The modules of PowerShell 7 do not operate in Windows PowerShell.
+set "PSModulePath="
+if defined VPNB_CLIPBOARD_DIR start "" /min powershell -NoProfile -NonInteractive -STA -WindowStyle Hidden -Command "$d = $env:VPNB_CLIPBOARD_DIR; $f = Join-Path $d 'clipboard'; $p = $env:VPNB_CLIPBOARD_OWNER; if (-not $p) { $p = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId }; while ((Test-Path -LiteralPath $d) -and (Get-Process -Id $p -ErrorAction SilentlyContinue)) { if (Test-Path -LiteralPath $f) { try { Set-Clipboard -Value ([IO.File]::ReadAllText($f)) -ErrorAction Stop; Remove-Item -LiteralPath $f } catch { } }; Start-Sleep -Milliseconds 300 }; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue"
+docker run --privileged --rm -it -p 4495:4495 -p 4495:4495/udp -e VPNB_WORKSPACE_NAME=%VPNB_WORKSPACE_NAME% -v "%CD%:/work" -w /work %CLIPBOARD_ARGS% %VPNB_IMAGE% %*
+set "CODE=%ERRORLEVEL%"
+if defined VPNB_CLIPBOARD_DIR rmdir /s /q "%VPNB_CLIPBOARD_DIR%" >nul 2>&1
+endlocal & exit /b %CODE%
 
 :show_version
 docker image inspect %VPNB_IMAGE% >nul 2>&1

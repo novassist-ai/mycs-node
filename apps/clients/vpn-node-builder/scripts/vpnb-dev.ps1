@@ -69,14 +69,55 @@ Ensure-Image
 $WorkspaceName = if ($env:VPNB_WORKSPACE_NAME) { $env:VPNB_WORKSPACE_NAME }
                  else { Split-Path -Leaf (Get-Location).Path }
 
+# A container cannot use the clipboard of Windows. Thus, vpnb writes a text to copy to a
+# shared directory of this user, and a hidden PowerShell copies the text and deletes the
+# file. It stops when this script ends. The .cmd launchers use the same command.
+$Watcher = @'
+$d = $env:VPNB_CLIPBOARD_DIR; $f = Join-Path $d 'clipboard'; $p = $env:VPNB_CLIPBOARD_OWNER; if (-not $p) { $p = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId }; while ((Test-Path -LiteralPath $d) -and (Get-Process -Id $p -ErrorAction SilentlyContinue)) { if (Test-Path -LiteralPath $f) { try { Set-Clipboard -Value ([IO.File]::ReadAllText($f)) -ErrorAction Stop; Remove-Item -LiteralPath $f } catch { } }; Start-Sleep -Milliseconds 300 }; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+'@
+
+$ClipboardDir = ""
+$clipboardArgs = @()
+if (Get-Command powershell.exe -ErrorAction SilentlyContinue) {
+    $modulePath = $env:PSModulePath
+    try {
+        $ClipboardDir = Join-Path ([IO.Path]::GetTempPath()) ("vpnb-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $ClipboardDir -ErrorAction Stop | Out-Null
+        $env:VPNB_CLIPBOARD_DIR = $ClipboardDir
+        $env:VPNB_CLIPBOARD_OWNER = $PID
+        # The modules of PowerShell 7 do not operate in Windows PowerShell.
+        $env:PSModulePath = $null
+        Start-Process powershell.exe -WindowStyle Hidden -ErrorAction Stop -ArgumentList @(
+            "-NoProfile", "-NonInteractive", "-STA", "-Command", "`"$Watcher`""
+        )
+        $clipboardArgs = @(
+            "-e", "VPNB_CLIPBOARD_REQUEST=/run/vpnb-open/clipboard",
+            "-v", "${ClipboardDir}:/run/vpnb-open"
+        )
+    } catch {
+        # vpnb also operates without the clipboard.
+        Write-Verbose "No clipboard: $_"
+    } finally {
+        $env:PSModulePath = $modulePath
+        Remove-Item Env:VPNB_CLIPBOARD_DIR, Env:VPNB_CLIPBOARD_OWNER -ErrorAction SilentlyContinue
+    }
+}
+
 $dockerArgs = @(
     "run", "--privileged", "--rm", "-it",
     "-p", "4495:4495", "-p", "4495:4495/udp",
     "-e", "VPNB_WORKSPACE_NAME=${WorkspaceName}",
     "-v", "${PWD}:/work",
-    "-w", "/work",
-    $Image
-) + $NbArgs
+    "-w", "/work"
+) + $clipboardArgs + @($Image) + $NbArgs
 
-& docker @dockerArgs
-exit $LASTEXITCODE
+$code = 1
+try {
+    & docker @dockerArgs
+    $code = $LASTEXITCODE
+} finally {
+    if ($ClipboardDir) {
+        Remove-Item -LiteralPath $ClipboardDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+exit $code
