@@ -1,0 +1,42 @@
+#title { background: $primary; color: $text; padding: 0 1; height: 1; }
+
+#nodes { height: auto; min-height: 5; max-height: 12; }
+#body { height: 1fr; }
+#actions { width: 42; height: 100%; text-wrap: nowrap; text-overflow: ellipsis; }
+#right { width: 1fr; height: 100%; background: $surface; }
+#output { height: 1fr; }
+#nodes, #actions, #right { border: round $primary; }
+#nodes:focus, #actions:focus, #right:focus-within { border: round $accent; }
+#body.wide #actions { display: none; }
+
+/* The question is in the output pane, below the plan. It does not scroll. */
+#approval { height: auto; margin-top: 1; background: $warning-muted; padding: 0 1; }
+#approval Label { width: 100%; }
+#approval Horizontal { height: 1; }
+#approval Button { min-width: 12; margin-right: 2; }
+
+Dialog { align: center middle; }
+.dialog {
+    width: 72; max-width: 95%; height: auto; max-height: 100%;
+    padding: 1 2; border: round $accent; background: $surface;
+}
+.dialog.wide { width: 84; }
+.dialog Label { width: 100%; }
+.dialog .hint { color: $text-muted; }
+.dialog .buttons { height: auto; margin-top: 1; }
+.dialog .buttons Button { margin-right: 2; }
+.dialog #command { margin-top: 1; color: $text-accent; }
+.dialog .heading { text-style: bold; }
+/* Dialog._limit_form sets the maximum height. */
+.dialog .form { height: auto; }
+.dialog .header { height: auto; margin-bottom: 1; }
+.dialog .form .heading { margin-top: 1; }
+.dialog .setting { height: 1; }
+.dialog .setting Label { width: 26; }
+.dialog .setting Input, .dialog .setting Select { width: 1fr; }
+.dialog .setting Input { background: $panel; }
+.dialog .setting Input:focus { background: $primary-muted; }
+.dialog #problem { color: $text-error; }
+/* Textual shows a dark "X" in an empty checkbox. Show it only when the box is checked. */
+.dialog Checkbox > .toggle--button { color: $panel; background: $panel; }
+.dialog Checkbox.-on > .toggle--button { color: $text-success; background: $panel; }

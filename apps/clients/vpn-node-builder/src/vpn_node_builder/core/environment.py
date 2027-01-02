@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.output import emit_trace
 
 REQUIRED_TOOLS: tuple[tuple[str, str], ...] = (
     (
@@ -39,6 +40,7 @@ REQUIRED_TOOLS: tuple[tuple[str, str], ...] = (
 
 CLOUD_CREDS_FILENAME = "cloud-creds.sh"
 BUILD_VARS_FILENAME = "build-vars.sh"
+CONTROL_FILENAMES = (CLOUD_CREDS_FILENAME, BUILD_VARS_FILENAME)
 
 _EXPORT_RE = re.compile(
     r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$"
@@ -134,7 +136,7 @@ def source_shell_files(
 
     if is_debug():
         names = " ".join(str(p) for p in existing)
-        print(f"+ source {names}", file=sys.stderr, flush=True)
+        emit_trace(f"+ source {names}")
 
     completed = subprocess.run(
         ["bash", "-c", script],

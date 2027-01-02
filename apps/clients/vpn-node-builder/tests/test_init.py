@@ -23,6 +23,7 @@ def test_initialize_control_files_creates_stubs(tmp_path: Path) -> None:
     assert (tmp_path / CLOUD_CREDS_FILENAME).read_text(encoding="utf-8") == CLOUD_CREDS_STUB
     build_vars = (tmp_path / BUILD_VARS_FILENAME).read_text(encoding="utf-8")
     assert build_vars == BUILD_VARS_STUB
+    assert 'export TF_VAR_vpn_users=""\n' in build_vars
     assert 'TF_VAR_company_name="novassist"' in build_vars
     assert "ovpn" in build_vars
     assert "openvpn" not in build_vars.lower().replace("ovpn  - openvpn", "")

@@ -29,7 +29,11 @@ BUILD_VARS_STUB = """\
 # <folder>-<cloud>-<region> (region omitted for region-less clouds), where
 # <folder> is this workspace directory's name. Do not set it here.
 
-# DNS Zone for all deployments
+# The address of the node. AWS and Google nodes need one of these two, because
+# the VPN profiles of the users contain the address:
+# - A static IP address. This also makes an internal network for applications.
+export TF_VAR_configure_admin_network=false
+# - A name in a DNS zone that you own
 export TF_VAR_attach_dns_zone=false
 
 # Uncomment only if attaching to a DNS zone
@@ -57,7 +61,10 @@ export TF_VAR_idle_shutdown_time=60
 # vpnb does not support WireGuard (wg).
 export TF_VAR_vpn_type=ipsec
 
-export TF_VAR_vpn_users="user1|password1,user2|password2"
+# The VPN users. Set them before you deploy a node. The format is:
+#   name|password,name|password
+# A name has only letters, numbers and "-". A password cannot have "|" or ",".
+export TF_VAR_vpn_users=""
 
 # Bastion appliance image (public cloud sandbox recipes).
 # Docker image `ghcr.io/novassist-ai/vpn-node-builder` sets these at build time:

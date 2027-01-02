@@ -1,17 +1,23 @@
-"""Terraform init / plan / apply / destroy / taint helpers."""
+"""Terraform init / plan / apply / destroy helpers."""
 
 from __future__ import annotations
 
 import json
 import re
 import time
-from collections.abc import MutableMapping
+from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 
-from rich.console import Console
-
 from vpn_node_builder.cloud.credentials import CloudSession
+from vpn_node_builder.core.apply_log import APPLY_LOG_FILENAME
 from vpn_node_builder.core.debug import debug_detail, debug_step
+from vpn_node_builder.core.node_output import (
+    OUTPUT_FILENAME,
+    first_instance,
+    output_value,
+    read_node_output,
+)
+from vpn_node_builder.core.output import emit
 from vpn_node_builder.terraform.backend import (
     build_backend_config,
     ensure_backend_resources,
@@ -23,9 +29,8 @@ from vpn_node_builder.terraform.filters import (
 )
 from vpn_node_builder.terraform.runner import run_terraform, run_terraform_tee
 
-_TAINT_INSTANCE_RE = re.compile(r"@resource_instance_list:\s*(\S*)")
-_TAINT_DATA_RE = re.compile(r"@resource_instance_data_list:\s*(\S*)")
-console = Console(stderr=False)
+_INSTANCE_LIST_RE = re.compile(r"@resource_instance_list:\s*(\S*)")
+_DATA_LIST_RE = re.compile(r"@resource_instance_data_list:\s*(\S*)")
 
 _DEFAULT_INSTANCE_RESOURCES: dict[str, list[str]] = {
     "aws": ["module.bootstrap.aws_instance.bastion"],
@@ -78,7 +83,6 @@ def has_other_providers(template_dir: Path, tf_dir: Path) -> bool:
 def terraform_init(
     *,
     node_type: str,
-    cloud: str,
     region: str | None,
     base_name: str,
     template_dir: Path,
@@ -87,7 +91,7 @@ def terraform_init(
     session: CloudSession,
     environ: MutableMapping[str, str],
 ) -> None:
-    _ = cloud
+    """Initialize Terraform. Make the remote state storage if it does not exist."""
     backend_name = backend or ""
     debug_step(
         f"terraform init (backend={backend_name or 'none'}, "
@@ -119,15 +123,34 @@ def terraform_init(
     )
 
 
+def state_has_resources(
+    *, template_dir: Path, work_dir: Path, environ: MutableMapping[str, str]
+) -> bool:
+    """Return True if the state contains resources. Call ``terraform_init`` first."""
+    debug_step("terraform state pull")
+    pulled = run_terraform(
+        ["state", "pull"], template_dir=template_dir, work_dir=work_dir, environ=environ
+    )
+    # The output is empty if there is no state.
+    state = json.loads(pulled.stdout) if pulled.stdout.strip() else {}
+    return any(resource.get("mode") == "managed" for resource in state.get("resources", []))
+
+
+def _replace_args(resources: Sequence[str]) -> list[str]:
+    return [f"-replace={resource}" for resource in resources]
+
+
 def terraform_plan(
     *,
     template_dir: Path,
     work_dir: Path,
     environ: MutableMapping[str, str],
+    replace: Sequence[str] = (),
 ) -> None:
+    """Show the plan. ``replace`` lists resources that a deploy must replace."""
     debug_step("terraform plan")
     run_terraform_tee(
-        ["plan"],
+        ["plan", *_replace_args(replace)],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
@@ -141,18 +164,19 @@ def terraform_apply(
     template_dir: Path,
     work_dir: Path,
     environ: MutableMapping[str, str],
-) -> Path:
+    replace: Sequence[str] = (),
+) -> None:
+    """Deploy, and write the outputs and the SSH keys of the node."""
     start = time.time()
-    apply_log = work_dir / "apply.log"
     debug_step("terraform apply")
     # Stream full apply output (including Outputs:). Secrets must be marked
     # ``sensitive = true`` in cookbook / module outputs so Terraform redacts them.
     run_terraform_tee(
-        ["apply", "-auto-approve"],
+        ["apply", "-auto-approve", *_replace_args(replace)],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
-        log_path=apply_log,
+        log_path=work_dir / APPLY_LOG_FILENAME,
         console_filter=compose_filters(HideRandomStringFilter()),
     )
 
@@ -163,37 +187,35 @@ def terraform_apply(
         environ=environ,
         capture=True,
     )
-    output_path = work_dir / "output.json"
-    output_path.write_text(output.stdout, encoding="utf-8")
+    output_path = work_dir / OUTPUT_FILENAME
+    # The dashboard can read the file at this moment. Replace it in one step.
+    new_path = output_path.with_suffix(".new")
+    new_path.write_text(output.stdout, encoding="utf-8")
+    new_path.replace(output_path)
     _write_ssh_keys(output_path, work_dir)
 
     elapsed = int(time.time() - start)
     minutes, seconds = divmod(elapsed, 60)
-    console.print(
+    emit(
         f"[green]Deploy operation completed in {minutes}m and {seconds}s.[/green]"
     )
-    return output_path
 
 
 def _write_ssh_keys(output_path: Path, work_dir: Path) -> None:
-    data = json.loads(output_path.read_text(encoding="utf-8"))
-    instances = data.get("cb_managed_instances", {}).get("value") or []
-    if instances:
-        first = instances[0]
-        name = str(first.get("name") or "instance")
-        ssh_key = first.get("ssh_key")
-        if ssh_key:
-            key_path = work_dir / f"{name}-ssh-key.pem"
-            key_path.write_text(str(ssh_key), encoding="utf-8")
-            key_path.chmod(0o600)
-    default_entry = data.get("cb_default_ssh_private_key") or data.get(
-        "cb_default_openssh_private_key"
-    )
-    default_key = (default_entry or {}).get("value")
-    if default_key and default_key != "null":
-        key_path = work_dir / "default-ssh-key.pem"
-        key_path.write_text(str(default_key), encoding="utf-8")
-        key_path.chmod(0o600)
+    """Write the SSH keys of the node, so that only the user can read them."""
+    output = read_node_output(output_path)
+    instance = first_instance(output)
+    keys = {
+        f"{instance.get('name') or 'instance'}-ssh-key.pem": instance.get("ssh_key"),
+        "default-ssh-key.pem": output_value(output, "cb_default_ssh_private_key")
+        or output_value(output, "cb_default_openssh_private_key"),
+    }
+    for name, key in keys.items():
+        if key:
+            path = work_dir / name
+            path.touch(mode=0o600)
+            path.chmod(0o600)
+            path.write_text(str(key), encoding="utf-8")
 
 
 def terraform_destroy(
@@ -202,19 +224,16 @@ def terraform_destroy(
     work_dir: Path,
     environ: MutableMapping[str, str],
 ) -> None:
-    apply_log = work_dir / "apply.log"
     debug_step("terraform destroy")
     run_terraform_tee(
         ["destroy", "-auto-approve"],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
-        log_path=apply_log,
+        log_path=work_dir / APPLY_LOG_FILENAME,
         console_filter=compose_filters(HideRandomStringFilter()),
     )
-    output_path = work_dir / "output.json"
-    if output_path.exists():
-        output_path.unlink()
+    (work_dir / OUTPUT_FILENAME).unlink(missing_ok=True)
 
 
 def _split_resource_list(raw: str) -> list[str]:
@@ -237,13 +256,16 @@ def _annotated_resources(
     return list(defaults.get(cloud, []))
 
 
-def taint_resources_from_input(
+def resources_to_replace(
     template_dir: Path,
     cloud: str,
     *,
     include_data_store: bool = False,
 ) -> list[str]:
-    """Resources to taint for ``--upgrade`` / ``--rebuild``.
+    """Resources to replace for ``--upgrade`` / ``--rebuild``.
+
+    The caller gives them to ``terraform plan`` and ``apply`` as ``-replace``
+    options. ``terraform taint`` would change the state during a plan.
 
     Reads ``@resource_instance_list`` (VM) and, when ``include_data_store`` is
     true, also ``@resource_instance_data_list`` (persistent data volume).
@@ -251,7 +273,7 @@ def taint_resources_from_input(
     resources = _annotated_resources(
         template_dir,
         cloud,
-        annotation_re=_TAINT_INSTANCE_RE,
+        annotation_re=_INSTANCE_LIST_RE,
         defaults=_DEFAULT_INSTANCE_RESOURCES,
     )
     if include_data_store:
@@ -259,41 +281,8 @@ def taint_resources_from_input(
             _annotated_resources(
                 template_dir,
                 cloud,
-                annotation_re=_TAINT_DATA_RE,
+                annotation_re=_DATA_LIST_RE,
                 defaults=_DEFAULT_DATA_RESOURCES,
             )
         )
-    # Preserve order while dropping duplicates.
-    seen: set[str] = set()
-    unique: list[str] = []
-    for resource in resources:
-        if resource in seen:
-            continue
-        seen.add(resource)
-        unique.append(resource)
-    return unique
-
-
-def terraform_taint_bastion(
-    *,
-    cloud: str,
-    template_dir: Path,
-    work_dir: Path,
-    environ: MutableMapping[str, str],
-    include_data_store: bool = False,
-) -> None:
-    resources = taint_resources_from_input(
-        template_dir, cloud, include_data_store=include_data_store
-    )
-    debug_step(
-        f"taint bastion resources "
-        f"(data_store={'yes' if include_data_store else 'no'}): {', '.join(resources)}"
-    )
-    for resource in resources:
-        run_terraform(
-            ["taint", resource],
-            template_dir=template_dir,
-            work_dir=work_dir,
-            environ=environ,
-            capture=False,
-        )
+    return list(dict.fromkeys(resources))  # Remove duplicates, but keep the order.

@@ -29,6 +29,8 @@ ENV TF_VAR_bastion_image_owner=${bastion_image_owner}
 ENV TF_VAR_bastion_image_bucket_prefix=${bastion_image_bucket_prefix}
 ENV TF_VAR_bastion_image_storage_account_prefix=${bastion_image_storage_account_prefix}
 ENV TF_VAR_bastion_image_container=${bastion_image_container}
+# Docker sets TERM=xterm, which gives the dashboard only 16 colors.
+ENV TERM=xterm-256color
 ENV VPNB_COOKBOOK_PATH=/usr/local/lib/vpn-node-builder/cloud/cookbook
 ENV PATH="/usr/local/lib/vpn-node-builder/.build/bin:${PATH}"
 
@@ -54,10 +56,6 @@ RUN bash apps/clients/vpn-node-builder/scripts/build-utils.sh :dev:clean-all: \
 # The recipes use relative module paths. Keep cookbook and modules together.
 COPY cloud/cookbook /usr/local/lib/vpn-node-builder/cloud/cookbook
 COPY cloud/modules /usr/local/lib/vpn-node-builder/cloud/modules
-COPY apps/clients/vpn-node-builder /tmp/vpn-node-builder
-RUN pip install --no-cache-dir /tmp/vpn-node-builder \
-    && rm -rf /tmp/vpn-node-builder
-
 # Terraform and provider versions come from cloud/cookbook/versions.json.
 # This argument replaces versions for a test, for example "aws=6.60.0 tls=4.4.0".
 ARG terraform_versions=""
@@ -66,6 +64,11 @@ COPY apps/clients/vpn-node-builder/scripts/prepare-image.sh \
 RUN chmod +x /tmp/prepare-image.sh \
     && TERRAFORM_VERSIONS="${terraform_versions}" /tmp/prepare-image.sh \
     && rm -f /tmp/prepare-image.sh /tmp/apply_terraform_versions.py
+
+# Do this last. Then a change of the CLI does not repeat the downloads above.
+COPY apps/clients/vpn-node-builder /tmp/vpn-node-builder
+RUN pip install --no-cache-dir /tmp/vpn-node-builder \
+    && rm -rf /tmp/vpn-node-builder
 
 WORKDIR /work
 ENTRYPOINT ["vpnb"]

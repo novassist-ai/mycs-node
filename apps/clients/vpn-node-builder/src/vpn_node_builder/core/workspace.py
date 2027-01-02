@@ -275,6 +275,11 @@ def ensure_template_links(template_dir: Path, recipes_source: Path) -> None:
         target.symlink_to(expected, target_is_directory=True)
 
 
+def find_working_dir(cwd: Path) -> Path | None:
+    """Return the nearest directory with a ``.workspace``. Do not create one."""
+    return next((path for path in (cwd, *cwd.parents) if (path / ".workspace").exists()), None)
+
+
 def set_working_dir(
     cwd: Path | None = None,
     *,
@@ -283,12 +288,8 @@ def set_working_dir(
 ) -> WorkspaceContext:
     """Locate or create ``.workspace`` and prepare template symlinks."""
     start = (cwd or Path.cwd()).resolve()
-    working_dir = start
-    for candidate in (start, *start.parents):
-        if (candidate / ".workspace").exists():
-            working_dir = candidate
-            break
-    else:
+    working_dir = find_working_dir(start)
+    if working_dir is None:
         working_dir = start
         (working_dir / ".workspace").mkdir(parents=True, exist_ok=True)
 

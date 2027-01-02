@@ -8,11 +8,12 @@ version = "0.1.0"
 description = "MyCS vpn-node-builder CLI (vpnb) — deploy and manage VPN node environments"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "GPL-3.0-or-later" }
+license = { text = "Elastic-2.0" }
 authors = [{ name = "NovAssist" }]
 dependencies = [
-  "typer>=0.15.0",
-  "rich>=13.9.0",
+  "typer>=0.35,<0.36",
+  "rich>=15,<16",
+  "textual>=8.2,<9",
 ]
 
 [project.optional-dependencies]

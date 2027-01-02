@@ -7,11 +7,12 @@ from typer.testing import CliRunner
 
 from vpn_node_builder.cli import app
 from vpn_node_builder.cloud import CLOUD_VAGRANT_VBOX
-from vpn_node_builder.commands._context import prepare_command_context, resolve_deployment
-from vpn_node_builder.commands.start_tunnel import TUNNEL_TYPES
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.eula import SKIP_EULA_ENV
+from vpn_node_builder.core.vpn_type import TUNNEL_TYPES
 from vpn_node_builder.core.workspace import set_working_dir
+from vpn_node_builder.operations.context import prepare_command_context, resolve_deployment
+from vpn_node_builder.operations.target import NodeTarget
 
 runner = CliRunner()
 
@@ -50,6 +51,15 @@ def test_cli_lists_all_commands() -> None:
         "download-vpn-config",
         "start-tunnel",
         "show-nodes",
+        "start-node",
+        "stop-node",
+        "ssh-node",
+        "setup-router",
+        "show-router",
+        "configure-router",
+        "connect-router",
+        "disconnect-router",
+        "remove-router",
         "doctor",
     ):
         assert name in result.output
@@ -61,7 +71,7 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",
@@ -81,7 +91,7 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
         cwd=work, recipes_source=tmp_path / "cloud" / "cookbook" / "recipes"
     )
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.list_regions",
+        "vpn_node_builder.operations.context.list_regions",
         lambda *a, **k: ["us-east-1", "us-west-2"],
         raising=False,
     )
@@ -107,9 +117,10 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
 def test_destroy_deployment_inits_before_destroy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vpn_node_builder.commands import destroy_node as dn
-    from vpn_node_builder.commands._context import CommandContext
     from vpn_node_builder.core.workspace import ValidatedWorkspace
+    from vpn_node_builder.operations import deployment
+    from vpn_node_builder.operations import destroy as dn
+    from vpn_node_builder.operations.context import CommandContext
 
     work = _project_with_recipes(tmp_path)
     monkeypatch.chdir(work)
@@ -136,36 +147,32 @@ def test_destroy_deployment_inits_before_destroy(
 
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        dn,
-        "resolve_deployment",
-        lambda *a, **k: (validated, run_dir),
-    )
-    monkeypatch.setattr(dn, "require_run_dir", lambda *a, **k: None)
-    monkeypatch.setattr(dn, "load_input_vars", lambda *a, **k: None)
-    monkeypatch.setattr(dn, "set_cloud_region", lambda *a, **k: None)
-    monkeypatch.setattr(dn, "backend_state_exists", lambda *a, **k: True)
-    monkeypatch.setattr(
-        dn,
-        "terraform_init",
-        lambda **k: calls.append("init"),
-    )
-    monkeypatch.setattr(
-        dn,
-        "terraform_destroy",
-        lambda **k: calls.append("destroy"),
-    )
-
     ctx = CommandContext(workspace=ws, environ={}, session=object())
-    status = dn.destroy_deployment(
-        ctx, node_type="sandbox", cloud="aws", region="us-east-1"
-    )
-    assert status == dn.DESTROYED
-    assert calls == ["init", "destroy"]
+    monkeypatch.setattr(deployment, "prepare_command_context", lambda: ctx)
+    monkeypatch.setattr(deployment, "resolve_deployment", lambda *a, **k: (validated, run_dir))
+    monkeypatch.setattr(deployment, "set_cloud_region", lambda *a, **k: None)
+    monkeypatch.setattr(deployment, "terraform_init", lambda **k: calls.append("init"))
+    monkeypatch.setattr(dn, "terraform_destroy", lambda **k: calls.append("destroy"))
+    monkeypatch.setattr(dn.router, "release", lambda _: calls.append("release"))
+    monkeypatch.setattr(dn.router, "forget", lambda _: calls.append("forget"))
+    target = NodeTarget("sandbox", "aws", "us-east-1")
+
+    # None tells that the check of the state was not possible.
+    for exists in (True, None):
+        monkeypatch.setattr(dn, "backend_state_exists", lambda *a, _e=exists, **k: _e)
+        calls.clear()
+        assert dn.destroy_deployment(target) is True
+        assert calls == ["release", "init", "destroy", "forget"]
+
+    monkeypatch.setattr(dn, "backend_state_exists", lambda *a, **k: False)
+    calls.clear()
+    assert dn.destroy_deployment(target) is False
+    assert calls == ["release", "forget"]
+    assert not run_dir.exists()
 
 
 def test_destroy_all_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from vpn_node_builder.commands import destroy_all as da
+    from vpn_node_builder.operations import destroy as da
 
     work = tmp_path / "MyProj"
     root = work / ".workspace" / "run"
@@ -188,9 +195,7 @@ def test_destroy_all_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         da,
         "destroy_deployment",
-        lambda c, *, node_type, cloud, region: destroyed.append(
-            (node_type, cloud, region)
-        ),
+        lambda node: destroyed.append((node.node_type, node.cloud, node.region)) or True,
     )
     deleted: list[tuple[str, str, str | None]] = []
 
@@ -209,7 +214,7 @@ def test_destroy_all_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 def test_destroy_all_skips_missing_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vpn_node_builder.commands import destroy_all as da
+    from vpn_node_builder.operations import destroy as da
 
     work = tmp_path / "proj"
     root = work / ".workspace" / "run"
@@ -234,8 +239,8 @@ def test_destroy_all_skips_missing_state(
         ],
     )
 
-    def fake_destroy(c, *, node_type, cloud, region):
-        return da.MISSING_STATE if region == "eu-central-1" else "destroyed"
+    def fake_destroy(node):
+        return node.region != "eu-central-1"
 
     monkeypatch.setattr(da, "destroy_deployment", fake_destroy)
     deleted: list[tuple[str, str, str | None]] = []
@@ -293,7 +298,7 @@ def test_deploy_node_lists_types_when_args_omitted(
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",
@@ -320,7 +325,7 @@ def test_deploy_node_lists_clouds_when_cloud_omitted(
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",

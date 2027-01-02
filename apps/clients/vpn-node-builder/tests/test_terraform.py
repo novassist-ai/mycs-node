@@ -15,7 +15,7 @@ from vpn_node_builder.terraform.backend import (
     ensure_backend_resources,
 )
 from vpn_node_builder.terraform.lifecycle import (
-    taint_resources_from_input,
+    resources_to_replace,
     terraform_apply,
     terraform_init,
 )
@@ -181,27 +181,27 @@ def test_set_cloud_region_aws(monkeypatch) -> None:
     assert env["AWS_ACCESS_KEY_ID"] == "a"
 
 
-def test_taint_resources_from_input(tmp_path: Path) -> None:
+def test_resources_to_replace(tmp_path: Path) -> None:
     (tmp_path / "aws-input.tf").write_text(
         "# @resource_instance_list: module.bootstrap.aws_instance.bastion,other.x\n"
         "# @resource_instance_data_list: module.bootstrap.aws_ebs_volume.bastion-data\n",
         encoding="utf-8",
     )
-    assert taint_resources_from_input(tmp_path, "aws") == [
+    assert resources_to_replace(tmp_path, "aws") == [
         "module.bootstrap.aws_instance.bastion",
         "other.x",
     ]
-    assert taint_resources_from_input(
+    assert resources_to_replace(
         tmp_path, "aws", include_data_store=True
     ) == [
         "module.bootstrap.aws_instance.bastion",
         "other.x",
         "module.bootstrap.aws_ebs_volume.bastion-data",
     ]
-    assert taint_resources_from_input(tmp_path, "google") == [
+    assert resources_to_replace(tmp_path, "google") == [
         "module.bootstrap.google_compute_instance.bastion"
     ]
-    assert taint_resources_from_input(
+    assert resources_to_replace(
         tmp_path, "google", include_data_store=True
     ) == [
         "module.bootstrap.google_compute_instance.bastion",
@@ -226,7 +226,6 @@ def test_terraform_init_passes_backend_args(monkeypatch, tmp_path: Path) -> None
     env = {"AWS_ACCESS_KEY": "a", "AWS_SECRET_KEY": "b"}
     terraform_init(
         node_type="sandbox",
-        cloud="aws",
         region="us-east-1",
         base_name="demo",
         template_dir=tmp_path,
@@ -284,8 +283,8 @@ def test_terraform_apply_writes_output_and_keys(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(
         "vpn_node_builder.terraform.lifecycle.run_terraform", fake_run_tf
     )
-    output = terraform_apply(template_dir=template, work_dir=work, environ={})
-    assert output.is_file()
+    terraform_apply(template_dir=template, work_dir=work, environ={})
+    assert (work / "output.json").is_file()
     assert (work / "apply.log").is_file()
     assert printed == ["streamed"]
     key = work / "node1-ssh-key.pem"

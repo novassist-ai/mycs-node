@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -12,6 +12,10 @@ from typing import Protocol
 
 from vpn_node_builder.core.debug import debug_detail, is_debug
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.output import emit_line, emit_trace, is_captured
+
+# The maximum number of characters of command output in an error message.
+MAX_ERROR_DETAIL = 1200
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,15 @@ class ConsoleFilter(Protocol):
     def flush(self) -> Sequence[str]: ...
 
 
+def _shown(args: Sequence[str]) -> str:
+    """Return the command for a message. Hide the value of ``--password``."""
+    shown = list(args)
+    for index, arg in enumerate(args[:-1]):
+        if arg == "--password":
+            shown[index + 1] = "***"
+    return " ".join(shown)
+
+
 def _s3_bucket_from_args(args: Sequence[str]) -> str | None:
     for arg in args:
         if arg.startswith("s3://"):
@@ -42,7 +55,7 @@ def friendly_command_error(
     detail: str,
 ) -> str:
     """Map known cloud/CLI failures to concise, actionable messages."""
-    joined = " ".join(args)
+    joined = _shown(args)
     text = detail or ""
     lower = text.lower()
     bucket = _s3_bucket_from_args(args)
@@ -68,8 +81,16 @@ def friendly_command_error(
         return (
             f"S3 bucket {name!r} already exists in another AWS account "
             "(bucket names are globally unique). Choose a different workspace "
-            "name (VPNB_WORKSPACE_NAME) or wait if you just deleted a bucket "
-            "with this name."
+            "name (VPNB_WORKSPACE_NAME), or select a unique bucket name in "
+            "\"Cloud credentials\" of the dashboard. If you just deleted a "
+            "bucket with this name, wait."
+        )
+
+    if "bucket names must be globally unique" in lower or "storageaccountalreadytaken" in lower:
+        return (
+            "A different customer already uses the name of the state storage. Select "
+            "a unique bucket name in \"Cloud credentials\" of the dashboard, or set a "
+            "different workspace name (VPNB_WORKSPACE_NAME)."
         )
 
     if "bucketalreadyownedbyyou" in lower.replace(" ", ""):
@@ -118,12 +139,12 @@ def friendly_command_error(
             "GOOGLE_PROJECT in cloud-creds.sh."
         )
 
-    # Default: keep command + detail, but trim huge terraform color dumps a bit.
+    # Default: show the command and the end of its output, which contains the cause.
     cleaned = re.sub(r"\x1b\[[0-9;]*m", "", text).strip()
-    if cleaned and len(cleaned) > 1200:
+    if cleaned and len(cleaned) > MAX_ERROR_DETAIL:
         cleaned = (
-            cleaned[:1200].rstrip()
-            + "\n… (truncated; re-run with -d/--debug for full output)"
+            "… (truncated; re-run with -d/--debug for full output)\n"
+            + cleaned[-MAX_ERROR_DETAIL:].lstrip()
         )
     return (
         f"Command failed ({returncode}): {joined}"
@@ -156,10 +177,14 @@ def run_cmd(
 ) -> CommandResult:
     """Run an external command.
 
-    When ``capture`` is false, stdout/stderr are inherited (streaming).
+    When ``capture`` is false, stdout/stderr are inherited (streaming). In the
+    dashboard, the command cannot use the terminal: its output goes to the
+    dashboard, and it gets no input.
     """
+    if not capture and is_captured():
+        return _stream_cmd(args, environ=environ, cwd=cwd, check=check)
     if is_debug():
-        print(f"+ {' '.join(args)}", file=sys.stderr, flush=True)
+        emit_trace(f"+ {_shown(args)}")
 
     completed = subprocess.run(
         list(args),
@@ -167,6 +192,7 @@ def run_cmd(
         env=dict(environ) if environ is not None else None,
         check=False,
         text=True,
+        stdin=subprocess.DEVNULL if is_captured() else None,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -185,6 +211,19 @@ def run_cmd(
     return result
 
 
+def _stream_cmd(
+    args: Sequence[str],
+    *,
+    environ: Mapping[str, str] | None,
+    cwd: str | None,
+    check: bool,
+) -> CommandResult:
+    """Run a command and send each line of its output to the dashboard."""
+    return run_cmd_tee(
+        args, log_path=Path(os.devnull), environ=environ, cwd=cwd, check=check
+    )
+
+
 def run_cmd_tee(
     args: Sequence[str],
     *,
@@ -201,7 +240,7 @@ def run_cmd_tee(
     of a failed command contains only the filtered lines.
     """
     if is_debug():
-        print(f"+ {' '.join(args)}", file=sys.stderr, flush=True)
+        emit_trace(f"+ {_shown(args)}")
 
     env = dict(environ) if environ is not None else None
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,6 +253,7 @@ def run_cmd_tee(
             list(args),
             cwd=cwd,
             env=env,
+            stdin=subprocess.DEVNULL if is_captured() else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -227,11 +267,11 @@ def run_cmd_tee(
             line = raw.rstrip("\n")
             for kept in (line,) if console_filter is None else console_filter.feed(line):
                 shown.append(kept)
-                print(kept, flush=True)
+                emit_line(kept)
         if console_filter is not None:
             for kept in console_filter.flush():
                 shown.append(kept)
-                print(kept, flush=True)
+                emit_line(kept)
         returncode = proc.wait()
 
     result = CommandResult(
@@ -243,3 +283,11 @@ def run_cmd_tee(
     if check and result.returncode != 0:
         _raise_command_failed(replace(result, stdout="\n".join(shown)))
     return result
+
+
+def run_interactive(args: Sequence[str]) -> int:
+    """Give the terminal to a command, and wait for its end. Return its exit code."""
+    try:
+        return subprocess.run(list(args), check=False).returncode
+    except OSError as exc:
+        raise VpnNodeBuilderError(f"Could not run {args[0]}: {exc.strerror}.") from exc

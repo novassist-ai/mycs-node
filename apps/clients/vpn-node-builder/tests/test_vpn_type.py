@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from vpn_node_builder.commands import deploy_node as dn
-from vpn_node_builder.commands._context import CommandContext
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.init_files import BUILD_VARS_STUB
 from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
 from vpn_node_builder.core.workspace import ValidatedWorkspace, WorkspaceContext
+from vpn_node_builder.operations import deploy as dn
+from vpn_node_builder.operations import deployment
+from vpn_node_builder.operations.context import CommandContext
+from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.terraform.lifecycle import has_remote_modules
 
 
@@ -68,6 +70,9 @@ def test_has_remote_modules(tmp_path: Path) -> None:
     assert has_remote_modules(tmp_path) is True
 
 
+SHOW = dn.DeployRequest(NodeTarget("sandbox", "aws", "us-east-1"), show=True)
+
+
 def _patch_deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]):
     """Replace the cloud and Terraform calls. Return the run dir and the calls."""
     ws = WorkspaceContext(
@@ -95,34 +100,35 @@ def _patch_deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environ: dict
     def record(name: str):
         return lambda **k: calls.append((name, k["environ"].get(VPN_TYPE_VAR)))
 
-    monkeypatch.setattr(dn, "prepare_command_context", lambda *a, **k: ctx)
-    monkeypatch.setattr(dn, "resolve_deployment", lambda *a, **k: (validated, run_dir))
-    monkeypatch.setattr(dn, "set_cloud_region", lambda *a, **k: None)
-    monkeypatch.setattr(dn, "terraform_init", record("init"))
+    monkeypatch.setattr(deployment, "prepare_command_context", lambda *a, **k: ctx)
+    monkeypatch.setattr(deployment, "resolve_deployment", lambda *a, **k: (validated, run_dir))
+    monkeypatch.setattr(deployment, "set_cloud_region", lambda *a, **k: None)
+    monkeypatch.setattr(deployment, "terraform_init", record("init"))
+    monkeypatch.setattr(deployment, "state_has_resources", lambda **_: False)
     monkeypatch.setattr(dn, "terraform_plan", record("plan"))
     return run_dir, calls
 
 
 def test_deploy_stops_before_terraform_for_wireguard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir, calls = _patch_deploy(tmp_path, monkeypatch, {VPN_TYPE_VAR: "wg"})
-    with pytest.raises(dn.typer.Exit):
-        dn.deploy_node(node_type="sandbox", cloud="aws", region="us-east-1", show=True)
+    with pytest.raises(VpnNodeBuilderError, match="WireGuard"):
+        dn.deploy(SHOW)
     assert calls == []
     assert not run_dir.exists()
-    captured = capsys.readouterr()
-    assert "WireGuard" in captured.out + captured.err
 
 
 def test_deploy_initializes_again_for_remote_modules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run_dir, calls = _patch_deploy(tmp_path, monkeypatch, {})
+    run_dir, calls = _patch_deploy(
+        tmp_path, monkeypatch, {"TF_VAR_configure_admin_network": "true"}
+    )
     _write_manifest(run_dir / ".terraform", "../../../../modules/bootstrap/aws")
-    dn.deploy_node(node_type="sandbox", cloud="aws", region="us-east-1", show=True)
+    dn.deploy(SHOW)
     assert calls == [("plan", "ipsec")]
     calls.clear()
     _write_manifest(run_dir / ".terraform", "git::https://example.com/x.git")
-    dn.deploy_node(node_type="sandbox", cloud="aws", region="us-east-1", show=True)
+    dn.deploy(SHOW)
     assert calls == [("init", "ipsec"), ("plan", "ipsec")]

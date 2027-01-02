@@ -2,24 +2,23 @@
 
 from __future__ import annotations
 
-from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from vpn_node_builder.cloud.nodes import NodeRecord
 from vpn_node_builder.core.errors import VpnNodeBuilderError
-
-console = Console()
+from vpn_node_builder.core.output import emit
 
 
 def print_cli_error(exc: VpnNodeBuilderError) -> None:
     """Print optional usage banner then the error (bash ``usage::*`` parity)."""
     if exc.usage:
-        console.print(exc.usage.rstrip())
-        console.print()
+        emit(exc.usage.rstrip(), markup=False)
+        emit()
     if exc.soft:
-        console.print(str(exc))
+        emit(str(exc), markup=False)
     else:
-        console.print(f"[red]ERROR![/red] {exc}")
+        emit(f"[red]ERROR![/red] {escape(str(exc))}")
 
 
 def print_nodes_table(nodes: list[NodeRecord]) -> None:
@@ -38,7 +37,7 @@ def print_nodes_table(nodes: list[NodeRecord]) -> None:
             node.cloud,
             node.region or "-",
             (node.address or "")[:40],
-            node.state,
+            node.status,
             node.version or "-",
         )
-    console.print(table)
+    emit(table)

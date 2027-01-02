@@ -11,15 +11,21 @@ REQUIRED_CREDENTIALS: dict[str, tuple[str, ...]] = {
 }
 
 
+def missing_credentials(cloud: str, environ: dict[str, str]) -> list[str]:
+    """Return the required variables of ``cloud`` that have no value."""
+    required = REQUIRED_CREDENTIALS.get(cloud, ())
+    return [name for name in required if not (environ.get(name) or "").strip()]
+
+
+def configured_clouds(environ: dict[str, str]) -> list[str]:
+    """Return the clouds that have all their credentials."""
+    return [cloud for cloud in REQUIRED_CREDENTIALS if not missing_credentials(cloud, environ)]
+
+
 def validate_cloud_credentials(cloud: str, environ: dict[str, str]) -> None:
     """Raise if required credential env vars are missing for ``cloud``."""
-    required = REQUIRED_CREDENTIALS.get(cloud)
-    if not required:
-        return
-
-    missing = [name for name in required if not (environ.get(name) or "").strip()]
-    if missing:
-        joined = ", ".join(f'"{name}"' for name in required)
+    if missing_credentials(cloud, environ):
+        joined = ", ".join(f'"{name}"' for name in REQUIRED_CREDENTIALS[cloud])
         raise VpnNodeBuilderError(
             f"The environment variables {joined} must be set in the "
             f'"cloud-creds.sh" file for cloud "{cloud}".'
