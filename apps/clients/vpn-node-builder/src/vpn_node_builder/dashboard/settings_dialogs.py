@@ -76,6 +76,8 @@ class SettingsDialog(Dialog[bool]):
     def _field(self, setting: Setting) -> Input | Select[str]:
         value = self._old[setting.name]
         default = f"default: {setting.default}" if setting.default else ""
+        if setting.virtualbox_default:
+            default += f" (VirtualBox: {setting.virtualbox_default})"
         if not setting.choices:
             return Input(
                 value, placeholder=default, password=setting.secret, id=setting.name, compact=True

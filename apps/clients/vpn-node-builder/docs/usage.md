@@ -185,7 +185,8 @@ destroy all nodes, you must type the workspace name.
   automatically. For Google, put the key file in the project directory and type its name.
 - **Deployment settings** changes `build-vars.sh`. An empty value selects the default. A node
   that exists changes only when you deploy it. Show its plan first, because some changes
-  replace the VM.
+  replace the VM. A value applies to all nodes of the project. VirtualBox nodes have different
+  default HTTPS and SSH ports, and accept only ports from 1024 to 65535.
 
 `vpnb` changes only the lines of the values that you change. It keeps your comments and all
 other lines. It cannot change a line that also does something else, for example a line that sets

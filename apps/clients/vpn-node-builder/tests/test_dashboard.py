@@ -556,6 +556,8 @@ def test_settings_dialog_changes_build_vars(tmp_path, monkeypatch) -> None:
         dialog = s.app.screen
         assert isinstance(dialog, SettingsDialog)
         assert dialog.query_one("#MY_OWN", Input).value == "my-nodes"
+        port = dialog.query_one("#TF_VAR_bastion_admin_api_port", Input)
+        assert port.placeholder == "default: 443 (VirtualBox: 10443)"
         dialog.query_one("#TF_VAR_vpn_type", Select).value = "ovpn"
         idle = dialog.query_one("#TF_VAR_idle_shutdown_time", Input)
         idle.value = "soon"

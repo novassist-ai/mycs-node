@@ -32,11 +32,13 @@ _TRUE_FALSE = ("true", "false")
 
 @dataclass(frozen=True)
 class Setting:
-    """One variable. ``default`` is the value of a cloud node when it is not set."""
+    """One variable. ``default`` is the value of the recipes when it is not set."""
 
     name: str
     label: str
     default: str = ""
+    # The default of the vagrant-vbox recipe, if it is different.
+    virtualbox_default: str = ""
     choices: tuple[str, ...] = ()
     # A regular expression for the full value.
     pattern: str = ""
@@ -121,11 +123,14 @@ DEPLOYMENT_SETTINGS = (
             Setting("TF_VAR_ovpn_service_port", "OpenVPN port", "4495", pattern=_NUMBER),
             Setting("TF_VAR_tunnel_vpn_port_start", "First tunnel port", "4496", pattern=_NUMBER),
             Setting("TF_VAR_tunnel_vpn_port_end", "Last tunnel port", "5596", pattern=_NUMBER),
-            Setting("TF_VAR_bastion_admin_api_port", "HTTPS port", "443", pattern=_NUMBER),
-            Setting("TF_VAR_bastion_admin_ssh_port", "SSH port", "22", pattern=_NUMBER),
+            Setting("TF_VAR_bastion_admin_api_port", "HTTPS port", "443", "10443", pattern=_NUMBER),
+            Setting("TF_VAR_bastion_admin_ssh_port", "SSH port", "22", "10022", pattern=_NUMBER),
             Setting("TF_VAR_bastion_instance_type", "VM size"),
         ),
-        hint="Each cloud has its own VM sizes. Set a size only if you use one cloud.",
+        hint=(
+            "A port applies to all nodes. VirtualBox nodes accept only 1024 to 65535.\n"
+            "Each cloud has its own VM sizes. Set a size only if you use one cloud."
+        ),
         advanced=True,
     ),
 )

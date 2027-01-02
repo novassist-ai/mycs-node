@@ -65,7 +65,7 @@ def test_write_exports_keeps_the_comment_of_a_line(tmp_path: Path) -> None:
     assert path.read_text() == "#  export A='x # y'  # Don't delete\n"
 
 
-@pytest.mark.parametrize("cloud", ["aws", "azure", "google"])
+@pytest.mark.parametrize("cloud", ["aws", "azure", "google", "vagrant-vbox"])
 def test_defaults_are_the_defaults_of_the_recipes(cloud: str) -> None:
     recipe = COOKBOOK / "recipes" / "sandbox" / cloud
     files = [COOKBOOK / "common" / "sandbox" / "input.tf", *recipe.glob("*.tf")]
@@ -79,7 +79,10 @@ def test_defaults_are_the_defaults_of_the_recipes(cloud: str) -> None:
         for setting in group.settings:
             # vpnb always sets the VPN type.
             if setting.default and setting.name != "TF_VAR_vpn_type":
-                assert found[setting.name.removeprefix("TF_VAR_")] == setting.default
+                default = setting.default
+                if cloud == "vagrant-vbox":
+                    default = setting.virtualbox_default or default
+                assert found[setting.name.removeprefix("TF_VAR_")] == default
 
 
 def _workspace(tmp_path: Path) -> SimpleNamespace:
