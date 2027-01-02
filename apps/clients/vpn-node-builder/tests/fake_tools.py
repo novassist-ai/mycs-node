@@ -93,7 +93,9 @@ def make_project(root: Path, cookbook: Path, *, node: bool = True) -> tuple[Path
     )
     (home / "output.json").write_text(output)
     (project / "cloud-creds.sh").write_text("export AWS_ACCESS_KEY=a\nexport AWS_SECRET_KEY=b\n")
-    (project / "build-vars.sh").write_text("export TF_VAR_vpn_type=ipsec\n")
+    (project / "build-vars.sh").write_text(
+        "export TF_VAR_vpn_type=ipsec\nexport TF_VAR_configure_admin_network=true\n"
+    )
     if node:
         run_dir = project / ".workspace" / "run" / "sandbox" / "aws" / "us-east-1"
         run_dir.mkdir(parents=True)

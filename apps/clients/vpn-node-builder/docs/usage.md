@@ -85,12 +85,32 @@ If you use Docker, put the Google key file in the project directory. Then set
 | `TF_VAR_vpn_users` | A list of VPN users: `"user1\|password1,user2\|password2"` |
 | `TF_VAR_idle_shutdown_time` | The time in minutes before a node with no clients stops |
 | `TF_VAR_mask_vpn_traffic` | `yes` starts the servers that hide OpenVPN traffic |
+| `TF_VAR_configure_admin_network` | `true` gives the node a static IP address, and makes an internal network for applications. See [Node address](#node-address). |
 | `TF_VAR_attach_dns_zone` | `true` gives the node a name in your DNS zone |
-| `TF_VAR_aws_dns_zone` | The name of your DNS zone in AWS |
+| `TF_VAR_aws_dns_zone`, `TF_VAR_google_dns_zone`, `TF_VAR_azure_dns_zone` | The name of your DNS zone in that cloud |
 | `TF_VAR_certify_bastion` | `true` gets a certificate from Let's Encrypt. A DNS zone is necessary. |
 | `TF_VAR_company_name` and other names | The data for the certificate that the node signs |
 
 Change the example passwords before you deploy a node.
+
+### Node address
+
+The VPN profile of a user contains the address of the node. AWS and Google give a node a new
+IP address each time that it starts. Thus, a new node on these clouds must have one of these:
+
+- **A static IP address**: Set `TF_VAR_configure_admin_network=true`. The profile contains the
+  IP address. The cloud can also charge for the address while the node is off.
+- **A DNS zone**: Set `TF_VAR_attach_dns_zone=true`, and set the zone of the cloud. The profile
+  contains the name of the node. `vpnb start-node` updates the IP address of the name.
+
+If you do not set one of these, `deploy-node` stops before it changes the cloud. The zone must be
+in your cloud account. Terraform examines this when it makes the plan.
+
+Azure gives each node a name that does not change. Thus, these settings are optional for Azure.
+
+For a node that exists, `deploy-node` only shows a caution. To correct the address of this node,
+change the settings and [rebuild](#deploy-node) the node. **A rebuild deletes the data of the
+node.** Then download the VPN configuration again.
 
 ### VPN types
 

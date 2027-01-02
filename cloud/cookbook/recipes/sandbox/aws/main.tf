@@ -65,10 +65,9 @@ module "bootstrap" {
   # Whether to allow SSH access to bastion server
   bastion_allow_public_ssh = true
 
-  # AWS instances with external IP will have
-  # an auto-assigned DNS entry if one is not
-  # explicitly configured
-  bastion_use_fqdn = true
+  # Without a DNS zone, a node with a static IP address must use this
+  # address in its VPN profiles, because it has no name that always works.
+  bastion_use_fqdn = local.configure_dns || !var.configure_admin_network
 
   bastion_host_name  = "vpn"
   bastion_admin_user = "mycs-admin"

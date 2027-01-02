@@ -29,7 +29,11 @@ BUILD_VARS_STUB = """\
 # <folder>-<cloud>-<region> (region omitted for region-less clouds), where
 # <folder> is this workspace directory's name. Do not set it here.
 
-# DNS Zone for all deployments
+# The address of the node. AWS and Google nodes need one of these two, because
+# the VPN profiles of the users contain the address:
+# - A static IP address. This also makes an internal network for applications.
+export TF_VAR_configure_admin_network=false
+# - A name in a DNS zone that you own
 export TF_VAR_attach_dns_zone=false
 
 # Uncomment only if attaching to a DNS zone

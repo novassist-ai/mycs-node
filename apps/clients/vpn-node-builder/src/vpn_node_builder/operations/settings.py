@@ -21,10 +21,15 @@ from vpn_node_builder.core.environment import (
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.vpn_type import SUPPORTED_VPN_TYPES, VPN_TYPE_VAR
 from vpn_node_builder.core.workspace import WorkspaceContext
+from vpn_node_builder.operations.node_address import (
+    DOMAIN_PATTERN,
+    STATIC_IP_VAR,
+    USE_ZONE_VAR,
+    ZONE_VARS,
+)
 from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV, state_suffix
 
 _NUMBER = r"[0-9]+"
-_DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]"
 _VPN_USER = r"[a-zA-Z][-a-zA-Z0-9]*\|[^|,]+"
 _YES_NO = ("yes", "no")
 _TRUE_FALSE = ("true", "false")
@@ -93,17 +98,21 @@ DEPLOYMENT_SETTINGS = (
         hint="VPN users: name|password,name|password. Change the example passwords.",
     ),
     SettingGroup(
-        "DNS",
+        "Node address",
         (
-            Setting("TF_VAR_attach_dns_zone", "Use a DNS zone", "false", choices=_TRUE_FALSE),
+            Setting(STATIC_IP_VAR, "Static IP address", "false", choices=_TRUE_FALSE),
+            Setting(USE_ZONE_VAR, "Use a DNS zone", "false", choices=_TRUE_FALSE),
             Setting("TF_VAR_certify_bastion", "Let's Encrypt", "false", choices=_TRUE_FALSE),
-            Setting("TF_VAR_aws_dns_zone", "AWS zone", pattern=_DOMAIN),
-            Setting("TF_VAR_google_dns_zone", "Google zone", pattern=_DOMAIN),
+            Setting(ZONE_VARS["aws"], "AWS zone", pattern=DOMAIN_PATTERN),
+            Setting(ZONE_VARS["google"], "Google zone", pattern=DOMAIN_PATTERN),
             Setting("TF_VAR_google_dns_managed_zone_name", "Google managed zone"),
-            Setting("TF_VAR_azure_dns_zone", "Azure zone", pattern=_DOMAIN),
+            Setting("TF_VAR_azure_dns_zone", "Azure zone", pattern=DOMAIN_PATTERN),
             Setting("TF_VAR_azure_dns_zone_resource_group", "Azure resource group"),
         ),
-        hint="A Let's Encrypt certificate needs a DNS zone.",
+        hint=(
+            "AWS and Google nodes need a static IP address or a DNS zone. A static IP address "
+            "also makes an internal network. A Let's Encrypt certificate needs a DNS zone."
+        ),
     ),
     SettingGroup(
         "Self-signed certificate",
