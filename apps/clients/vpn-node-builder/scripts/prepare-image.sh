@@ -66,13 +66,14 @@ git clone --depth 1 https://github.com/kongkx/kcptun-archive.git /tmp/kcptun
   go build -mod=vendor -ldflags "-s -w" -o /usr/local/bin/kcptun-client ./client
 )
 
-# Some providers are large, and a download can fail. Try 3 times.
+# Some providers are large, and a download can fail. Try 3 times. Docker shows only
+# the last lines of a failed step. Use one output stream, so that they show the error.
 init_recipe() {
   local attempt
   for attempt in 1 2 3; do
-    terraform -chdir="$1" init -backend=false -input=false && return 0
-    echo "terraform init failed in $1 (attempt ${attempt} of 3). Free disk space:" >&2
-    df -h / >&2
+    terraform -chdir="$1" init -backend=false -input=false -no-color 2>&1 && return 0
+    echo "terraform init failed in $1 (attempt ${attempt} of 3)."
+    df -h / | awk 'END { print "Free disk space: " $4 " of " $2 }'
     sleep 5
   done
   return 1
