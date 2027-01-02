@@ -19,6 +19,9 @@ from vpn_node_builder.core.debug import debug_detail, debug_step
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.process import run_cmd
 
+# Cloud -> Terraform backend used for its remote state.
+CLOUD_BACKEND = {"aws": "s3", "google": "gcs", "azure": "azurerm"}
+
 
 @dataclass(frozen=True)
 class BackendConfig:

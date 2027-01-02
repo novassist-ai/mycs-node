@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from vpn_node_builder.commands import download_vpn_config as dl
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.operations import vpn_config as dl
+from vpn_node_builder.operations.target import NodeTarget
 
 
 @pytest.fixture
@@ -113,6 +114,6 @@ def test_client_tunnel_is_only_for_openvpn(
 
     monkeypatch.setattr(dl, "_download", fake)
     dl.download_vpn_config(
-        node_type="sandbox", cloud="aws", region="us-east-1", user="user1", password="pw"
+        NodeTarget("sandbox", "aws", "us-east-1"), user="user1", password="pw"
     )
     assert ("client_tunnel" in names) is tunnel

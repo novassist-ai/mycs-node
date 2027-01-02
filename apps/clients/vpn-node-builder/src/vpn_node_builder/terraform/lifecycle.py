@@ -1,17 +1,16 @@
-"""Terraform init / plan / apply / destroy / taint helpers."""
+"""Terraform init / plan / apply / destroy helpers."""
 
 from __future__ import annotations
 
 import json
 import re
 import time
-from collections.abc import MutableMapping
+from collections.abc import MutableMapping, Sequence
 from pathlib import Path
-
-from rich.console import Console
 
 from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.core.debug import debug_detail, debug_step
+from vpn_node_builder.core.output import emit
 from vpn_node_builder.terraform.backend import (
     build_backend_config,
     ensure_backend_resources,
@@ -23,9 +22,8 @@ from vpn_node_builder.terraform.filters import (
 )
 from vpn_node_builder.terraform.runner import run_terraform, run_terraform_tee
 
-_TAINT_INSTANCE_RE = re.compile(r"@resource_instance_list:\s*(\S*)")
-_TAINT_DATA_RE = re.compile(r"@resource_instance_data_list:\s*(\S*)")
-console = Console(stderr=False)
+_INSTANCE_LIST_RE = re.compile(r"@resource_instance_list:\s*(\S*)")
+_DATA_LIST_RE = re.compile(r"@resource_instance_data_list:\s*(\S*)")
 
 _DEFAULT_INSTANCE_RESOURCES: dict[str, list[str]] = {
     "aws": ["module.bootstrap.aws_instance.bastion"],
@@ -119,15 +117,21 @@ def terraform_init(
     )
 
 
+def _replace_args(resources: Sequence[str]) -> list[str]:
+    return [f"-replace={resource}" for resource in resources]
+
+
 def terraform_plan(
     *,
     template_dir: Path,
     work_dir: Path,
     environ: MutableMapping[str, str],
+    replace: Sequence[str] = (),
 ) -> None:
+    """Show the plan. ``replace`` lists resources that a deploy must replace."""
     debug_step("terraform plan")
     run_terraform_tee(
-        ["plan"],
+        ["plan", *_replace_args(replace)],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
@@ -141,6 +145,7 @@ def terraform_apply(
     template_dir: Path,
     work_dir: Path,
     environ: MutableMapping[str, str],
+    replace: Sequence[str] = (),
 ) -> Path:
     start = time.time()
     apply_log = work_dir / "apply.log"
@@ -148,7 +153,7 @@ def terraform_apply(
     # Stream full apply output (including Outputs:). Secrets must be marked
     # ``sensitive = true`` in cookbook / module outputs so Terraform redacts them.
     run_terraform_tee(
-        ["apply", "-auto-approve"],
+        ["apply", "-auto-approve", *_replace_args(replace)],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
@@ -169,7 +174,7 @@ def terraform_apply(
 
     elapsed = int(time.time() - start)
     minutes, seconds = divmod(elapsed, 60)
-    console.print(
+    emit(
         f"[green]Deploy operation completed in {minutes}m and {seconds}s.[/green]"
     )
     return output_path
@@ -237,13 +242,16 @@ def _annotated_resources(
     return list(defaults.get(cloud, []))
 
 
-def taint_resources_from_input(
+def resources_to_replace(
     template_dir: Path,
     cloud: str,
     *,
     include_data_store: bool = False,
 ) -> list[str]:
-    """Resources to taint for ``--upgrade`` / ``--rebuild``.
+    """Resources to replace for ``--upgrade`` / ``--rebuild``.
+
+    The caller gives them to ``terraform plan`` and ``apply`` as ``-replace``
+    options. ``terraform taint`` would change the state during a plan.
 
     Reads ``@resource_instance_list`` (VM) and, when ``include_data_store`` is
     true, also ``@resource_instance_data_list`` (persistent data volume).
@@ -251,7 +259,7 @@ def taint_resources_from_input(
     resources = _annotated_resources(
         template_dir,
         cloud,
-        annotation_re=_TAINT_INSTANCE_RE,
+        annotation_re=_INSTANCE_LIST_RE,
         defaults=_DEFAULT_INSTANCE_RESOURCES,
     )
     if include_data_store:
@@ -259,7 +267,7 @@ def taint_resources_from_input(
             _annotated_resources(
                 template_dir,
                 cloud,
-                annotation_re=_TAINT_DATA_RE,
+                annotation_re=_DATA_LIST_RE,
                 defaults=_DEFAULT_DATA_RESOURCES,
             )
         )
@@ -272,28 +280,3 @@ def taint_resources_from_input(
         seen.add(resource)
         unique.append(resource)
     return unique
-
-
-def terraform_taint_bastion(
-    *,
-    cloud: str,
-    template_dir: Path,
-    work_dir: Path,
-    environ: MutableMapping[str, str],
-    include_data_store: bool = False,
-) -> None:
-    resources = taint_resources_from_input(
-        template_dir, cloud, include_data_store=include_data_store
-    )
-    debug_step(
-        f"taint bastion resources "
-        f"(data_store={'yes' if include_data_store else 'no'}): {', '.join(resources)}"
-    )
-    for resource in resources:
-        run_terraform(
-            ["taint", resource],
-            template_dir=template_dir,
-            work_dir=work_dir,
-            environ=environ,
-            capture=False,
-        )

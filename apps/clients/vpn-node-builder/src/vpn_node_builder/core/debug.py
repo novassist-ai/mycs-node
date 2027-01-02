@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sys
+from vpn_node_builder.core.output import emit_trace
 
 _DEBUG = False
 
@@ -24,10 +24,10 @@ def is_debug() -> bool:
 def debug_step(message: str) -> None:
     """Print a labeled process step when ``--debug`` is enabled."""
     if _DEBUG:
-        print(f">> {message}", file=sys.stderr, flush=True)
+        emit_trace(f">> {message}")
 
 
 def debug_detail(message: str) -> None:
     """Print secondary debug detail (indented) when ``--debug`` is enabled."""
     if _DEBUG:
-        print(f"   {message}", file=sys.stderr, flush=True)
+        emit_trace(f"   {message}")

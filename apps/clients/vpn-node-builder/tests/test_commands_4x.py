@@ -7,11 +7,11 @@ from typer.testing import CliRunner
 
 from vpn_node_builder.cli import app
 from vpn_node_builder.cloud import CLOUD_VAGRANT_VBOX
-from vpn_node_builder.commands._context import prepare_command_context, resolve_deployment
-from vpn_node_builder.commands.start_tunnel import TUNNEL_TYPES
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.eula import SKIP_EULA_ENV
 from vpn_node_builder.core.workspace import set_working_dir
+from vpn_node_builder.operations.context import prepare_command_context, resolve_deployment
+from vpn_node_builder.operations.tunnel import TUNNEL_TYPES
 
 runner = CliRunner()
 
@@ -50,6 +50,9 @@ def test_cli_lists_all_commands() -> None:
         "download-vpn-config",
         "start-tunnel",
         "show-nodes",
+        "start-node",
+        "stop-node",
+        "ssh-node",
         "doctor",
     ):
         assert name in result.output
@@ -61,7 +64,7 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",
@@ -81,7 +84,7 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
         cwd=work, recipes_source=tmp_path / "cloud" / "cookbook" / "recipes"
     )
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.list_regions",
+        "vpn_node_builder.operations.context.list_regions",
         lambda *a, **k: ["us-east-1", "us-west-2"],
         raising=False,
     )
@@ -107,9 +110,9 @@ def test_resolve_deployment_requires_region(tmp_path: Path, monkeypatch) -> None
 def test_destroy_deployment_inits_before_destroy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vpn_node_builder.commands import destroy_node as dn
-    from vpn_node_builder.commands._context import CommandContext
     from vpn_node_builder.core.workspace import ValidatedWorkspace
+    from vpn_node_builder.operations import destroy as dn
+    from vpn_node_builder.operations.context import CommandContext
 
     work = _project_with_recipes(tmp_path)
     monkeypatch.chdir(work)
@@ -165,7 +168,7 @@ def test_destroy_deployment_inits_before_destroy(
 
 
 def test_destroy_all_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from vpn_node_builder.commands import destroy_all as da
+    from vpn_node_builder.operations import destroy as da
 
     work = tmp_path / "MyProj"
     root = work / ".workspace" / "run"
@@ -209,7 +212,7 @@ def test_destroy_all_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 def test_destroy_all_skips_missing_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vpn_node_builder.commands import destroy_all as da
+    from vpn_node_builder.operations import destroy as da
 
     work = tmp_path / "proj"
     root = work / ".workspace" / "run"
@@ -293,7 +296,7 @@ def test_deploy_node_lists_types_when_args_omitted(
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",
@@ -320,7 +323,7 @@ def test_deploy_node_lists_clouds_when_cloud_omitted(
     monkeypatch.setenv(SKIP_EULA_ENV, "1")
     monkeypatch.setenv("VPNB_COOKBOOK_PATH", str(tmp_path / "cloud" / "cookbook"))
     monkeypatch.setattr(
-        "vpn_node_builder.commands._context.validate_environment",
+        "vpn_node_builder.operations.context.validate_environment",
         lambda *a, **k: {
             "AWS_ACCESS_KEY": "a",
             "AWS_SECRET_KEY": "b",

@@ -91,12 +91,27 @@ def usage_start_tunnel(
     )
 
 
+def _usage_node_action(name: str, text: str) -> Callable[..., str]:
+    def usage(node_type: str = PLACEHOLDER_NODE_TYPE, cloud: str = PLACEHOLDER_CLOUD) -> str:
+        return (
+            f"\nUSAGE: vpnb {name} {node_type} {cloud} [-r|--region <REGION>] [-d|--debug]\n\n"
+            f"  {text}\n\n"
+            "  -r|--region <REGION>  The region where the node is deployed\n"
+            "  -d|--debug            Enable trace output\n"
+        )
+
+    return usage
+
+
 USAGE_BY_COMMAND: dict[str, Callable[..., str]] = {
     "deploy_node": usage_deploy_node,
     "reinit_node": usage_reinit_node,
     "destroy_node": usage_destroy_node,
     "download_vpn_config": usage_download_vpn_config,
     "start_tunnel": usage_start_tunnel,
+    "start_node": _usage_node_action("start-node", "This CLI command starts a node that is off."),
+    "stop_node": _usage_node_action("stop-node", "This CLI command stops a node that is on."),
+    "ssh_node": _usage_node_action("ssh-node", "This CLI command connects to a node with SSH."),
 }
 
 

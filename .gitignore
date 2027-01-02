@@ -5,3 +5,5 @@ tmp/
 
 # Made by apply_terraform_versions.py
 versions_override.tf.json
+
+__pycache__/

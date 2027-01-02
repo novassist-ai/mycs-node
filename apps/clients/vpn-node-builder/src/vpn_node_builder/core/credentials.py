@@ -24,3 +24,12 @@ def validate_cloud_credentials(cloud: str, environ: dict[str, str]) -> None:
             f"The environment variables {joined} must be set in the "
             f'"cloud-creds.sh" file for cloud "{cloud}".'
         )
+
+
+def configured_clouds(environ: dict[str, str]) -> list[str]:
+    """Clouds whose required credentials are all set."""
+    return [
+        cloud
+        for cloud, required in REQUIRED_CREDENTIALS.items()
+        if all((environ.get(name) or "").strip() for name in required)
+    ]

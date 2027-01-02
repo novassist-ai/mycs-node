@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from vpn_node_builder.cloud import CLOUD_VAGRANT_VBOX
-from vpn_node_builder.cloud.credentials import CloudSession
+from vpn_node_builder.cloud.credentials import CloudSession, ensure_cloud_cli
 from vpn_node_builder.cloud.regions import first_zone_for_region
+from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.process import run_cmd
 from vpn_node_builder.core.workspace import clouds_without_regions
 
@@ -204,12 +207,23 @@ def list_nodes(
     environ: dict[str, str],
     state_fn: Callable[..., str] | None = None,
 ) -> list[NodeRecord]:
+    """Return the nodes with their state. Ask the clouds for all states at once."""
     resolver = state_fn or get_node_state
-    nodes: list[NodeRecord] = []
-    for output_path in sorted(iter_output_files(workspace_root)):
-        record = parse_node_from_output(
-            output_path, workspace_root=workspace_root, environ=environ
-        )
+    records = [
+        parse_node_from_output(path, workspace_root=workspace_root, environ=environ)
+        for path in sorted(iter_output_files(workspace_root))
+    ]
+    if not records:
+        return []
+    if state_fn is None:
+        # Sign in one time for each cloud, before the parallel requests use the session.
+        for cloud in {record.cloud for record in records}:
+            try:
+                ensure_cloud_cli(cloud, session, environ)
+            except VpnNodeBuilderError:
+                pass  # get_node_state reports "unknown"
+
+    def with_state(record: NodeRecord) -> NodeRecord:
         state = resolver(
             record.cloud,
             record.region,
@@ -217,9 +231,9 @@ def list_nodes(
             session=session,
             environ=environ,
         )
-        nodes.append(
-            NodeRecord(
-                **{**record.__dict__, "state": state},
-            )
-        )
-    return nodes
+        return replace(record, state=state)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        # Each task gets a copy of the context, so that it uses the same output.
+        tasks = [pool.submit(copy_context().run, with_state, record) for record in records]
+        return [task.result() for task in tasks]

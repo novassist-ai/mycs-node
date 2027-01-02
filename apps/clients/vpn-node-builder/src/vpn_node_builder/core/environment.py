@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.output import emit_trace
 
 REQUIRED_TOOLS: tuple[tuple[str, str], ...] = (
     (
@@ -134,7 +135,7 @@ def source_shell_files(
 
     if is_debug():
         names = " ".join(str(p) for p in existing)
-        print(f"+ source {names}", file=sys.stderr, flush=True)
+        emit_trace(f"+ source {names}")
 
     completed = subprocess.run(
         ["bash", "-c", script],

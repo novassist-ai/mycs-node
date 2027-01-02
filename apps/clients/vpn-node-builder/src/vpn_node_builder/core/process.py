@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -12,6 +12,7 @@ from typing import Protocol
 
 from vpn_node_builder.core.debug import debug_detail, is_debug
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.output import emit_line, emit_trace, is_captured
 
 
 @dataclass(frozen=True)
@@ -156,10 +157,14 @@ def run_cmd(
 ) -> CommandResult:
     """Run an external command.
 
-    When ``capture`` is false, stdout/stderr are inherited (streaming).
+    When ``capture`` is false, stdout/stderr are inherited (streaming). In the
+    dashboard, the command cannot use the terminal: its output goes to the
+    dashboard, and it gets no input.
     """
+    if not capture and is_captured():
+        return _stream_cmd(args, environ=environ, cwd=cwd, check=check)
     if is_debug():
-        print(f"+ {' '.join(args)}", file=sys.stderr, flush=True)
+        emit_trace(f"+ {' '.join(args)}")
 
     completed = subprocess.run(
         list(args),
@@ -167,6 +172,7 @@ def run_cmd(
         env=dict(environ) if environ is not None else None,
         check=False,
         text=True,
+        stdin=subprocess.DEVNULL if is_captured() else None,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -185,6 +191,19 @@ def run_cmd(
     return result
 
 
+def _stream_cmd(
+    args: Sequence[str],
+    *,
+    environ: Mapping[str, str] | None,
+    cwd: str | None,
+    check: bool,
+) -> CommandResult:
+    """Run a command and send each line of its output to the dashboard."""
+    return run_cmd_tee(
+        args, log_path=Path(os.devnull), environ=environ, cwd=cwd, check=check
+    )
+
+
 def run_cmd_tee(
     args: Sequence[str],
     *,
@@ -201,7 +220,7 @@ def run_cmd_tee(
     of a failed command contains only the filtered lines.
     """
     if is_debug():
-        print(f"+ {' '.join(args)}", file=sys.stderr, flush=True)
+        emit_trace(f"+ {' '.join(args)}")
 
     env = dict(environ) if environ is not None else None
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,6 +233,7 @@ def run_cmd_tee(
             list(args),
             cwd=cwd,
             env=env,
+            stdin=subprocess.DEVNULL if is_captured() else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -227,11 +247,11 @@ def run_cmd_tee(
             line = raw.rstrip("\n")
             for kept in (line,) if console_filter is None else console_filter.feed(line):
                 shown.append(kept)
-                print(kept, flush=True)
+                emit_line(kept)
         if console_filter is not None:
             for kept in console_filter.flush():
                 shown.append(kept)
-                print(kept, flush=True)
+                emit_line(kept)
         returncode = proc.wait()
 
     result = CommandResult(

@@ -1,16 +1,13 @@
-"""Developer/runtime diagnostics command."""
+"""Show the configuration and possible problems."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-import typer
-from rich.console import Console
-
 from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.core.bastion import BASTION_IMAGE_ENV, current_bastion_image_name
-from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS
+from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, configured_clouds
 from vpn_node_builder.core.environment import (
     BUILD_VARS_FILENAME,
     CLOUD_CREDS_FILENAME,
@@ -18,6 +15,7 @@ from vpn_node_builder.core.environment import (
     source_shell_files,
 )
 from vpn_node_builder.core.eula import is_eula_accepted
+from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.paths import (
     COOKBOOK_PATH_ENV,
     PathContext,
@@ -34,13 +32,10 @@ from vpn_node_builder.core.workspace import (
     set_working_dir,
 )
 from vpn_node_builder.terraform.backend import (
+    CLOUD_BACKEND,
     azure_container_name,
     probe_state_storage,
 )
-
-console = Console()
-
-_CLOUD_BACKEND = {"aws": "s3", "google": "gcs", "azure": "azurerm"}
 
 # Shared label column for nested ``- key: value`` lines (includes the colon).
 # Wide enough for ``VPNB_COOKBOOK_PATH:`` and typical ``node/cloud/region:`` keys.
@@ -48,16 +43,16 @@ _LABEL_WIDTH = 24
 
 
 def _section(title: str) -> None:
-    console.print(f"  {title}:", soft_wrap=True)
+    emit(f"  {title}:", soft_wrap=True)
 
 
 def _item(label: str, value: object, *, width: int = _LABEL_WIDTH) -> None:
     """Print an aligned ``- label: value`` line under a section."""
-    console.print(f"    - {f'{label}:':<{width}} {value}", soft_wrap=True)
+    emit(f"    - {f'{label}:':<{width}} {value}", soft_wrap=True)
 
 
 def _bullet(text: str) -> None:
-    console.print(f"    - {text}", soft_wrap=True)
+    emit(f"    - {text}", soft_wrap=True)
 
 
 def _load_soft_environ(cwd: Path) -> dict[str, str]:
@@ -74,14 +69,6 @@ def _load_soft_environ(cwd: Path) -> dict[str, str]:
         return source_shell_files(present, environ=environ)
     except Exception:  # noqa: BLE001 - doctor stays soft
         return environ
-
-
-def _configured_clouds(environ: dict[str, str]) -> list[str]:
-    configured: list[str] = []
-    for cloud, required in REQUIRED_CREDENTIALS.items():
-        if all((environ.get(name) or "").strip() for name in required):
-            configured.append(cloud)
-    return configured
 
 
 def doctor() -> None:
@@ -101,7 +88,7 @@ def doctor() -> None:
     problem_links = [link for link in links if link.status in {"broken", "stale"}]
     hints: list[str] = []
 
-    console.print("[bold]vpn-node-builder doctor[/bold]")
+    emit("[bold]vpn-node-builder doctor[/bold]")
 
     # --- runtime ---
     _section("runtime")
@@ -245,7 +232,7 @@ def doctor() -> None:
         _bullet("(no deployments found under .workspace/run)")
 
     # --- credentials / tools ---
-    configured = _configured_clouds(environ)
+    configured = configured_clouds(environ)
     _section("cloud credentials")
     for cloud, required in REQUIRED_CREDENTIALS.items():
         if cloud in configured:
@@ -270,7 +257,7 @@ def doctor() -> None:
         {
             (cloud, region)
             for _, cloud, region in configs
-            if cloud in _CLOUD_BACKEND and region
+            if cloud in CLOUD_BACKEND and region
         }
     )
     if not probe_targets and configured:
@@ -281,7 +268,7 @@ def doctor() -> None:
     elif not probe_targets:
         _bullet("(skipped — no credentials / no deployments)")
     for cloud, region in probe_targets:
-        backend = _CLOUD_BACKEND[cloud]
+        backend = CLOUD_BACKEND[cloud]
         label = f"{cloud}/{region}"
         if cloud not in configured:
             _item(label, "skipped (credentials incomplete)")
@@ -310,4 +297,4 @@ def doctor() -> None:
             seen.add(hint)
             _bullet(hint)
 
-    typer.echo("OK")
+    emit("OK")

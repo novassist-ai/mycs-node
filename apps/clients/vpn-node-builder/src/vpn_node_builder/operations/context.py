@@ -1,4 +1,4 @@
-"""Shared preamble helpers for vpn-node-builder commands."""
+"""Workspace, credentials and recipe checks that all operations share."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def prepare_command_context(
     check_eula(work.workspace_root)
     environ = dict(os.environ)
     if require_tools:
-        environ = validate_environment(work.working_dir, apply_to_environ=True)
+        environ = validate_environment(work.working_dir, apply_to_environ=False)
     session = CloudSession()
     session.bind_environ(environ)
     return CommandContext(workspace=work, environ=environ, session=session)

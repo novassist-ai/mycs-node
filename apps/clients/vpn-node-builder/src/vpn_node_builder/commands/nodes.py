@@ -1,0 +1,108 @@
+"""``show-nodes``, and the commands that use a node."""
+
+from __future__ import annotations
+
+import subprocess
+
+import typer
+
+from vpn_node_builder.commands._common import CLOUD, DEBUG, NODE_TYPE, REGION, run_operation
+from vpn_node_builder.core.output import emit
+from vpn_node_builder.operations import nodes
+from vpn_node_builder.operations.target import NodeTarget
+from vpn_node_builder.operations.tunnel import prepare_tunnel
+from vpn_node_builder.operations.vpn_config import download_vpn_config as download
+from vpn_node_builder.ui import print_nodes_table
+
+
+def show_nodes() -> None:
+    """Show all deployed nodes and their status."""
+    with run_operation():
+        found = nodes.nodes_with_status()
+        emit("\n[green bold]Nodes deployed to the cloud[/green bold]")
+        emit("[green]===========================[/green]\n")
+        if found:
+            print_nodes_table(found)
+        else:
+            emit("[green]No nodes have been deployed.[/green]")
+
+
+def start_node(
+    node_type: str = NODE_TYPE,
+    cloud: str = CLOUD,
+    region: str | None = REGION,
+    debug: bool = DEBUG,
+) -> None:
+    """Start a node that is off, and update its address."""
+    with run_operation(debug=debug):
+        nodes.start(NodeTarget(node_type, cloud, region))
+
+
+def stop_node(
+    node_type: str = NODE_TYPE,
+    cloud: str = CLOUD,
+    region: str | None = REGION,
+    debug: bool = DEBUG,
+) -> None:
+    """Stop a node that is on. This keeps the node and its data."""
+    with run_operation(debug=debug):
+        nodes.stop(NodeTarget(node_type, cloud, region))
+
+
+def ssh_node(
+    node_type: str = NODE_TYPE,
+    cloud: str = CLOUD,
+    region: str | None = REGION,
+    debug: bool = DEBUG,
+) -> None:
+    """Connect to a node with SSH."""
+    with run_operation(debug=debug):
+        command = nodes.ssh_command(NodeTarget(node_type, cloud, region))
+        raise typer.Exit(code=subprocess.run(command, check=False).returncode)
+
+
+def download_vpn_config(
+    node_type: str = NODE_TYPE,
+    cloud: str = CLOUD,
+    region: str | None = typer.Option(
+        None,
+        "-r",
+        "--region",
+        help="The region of the server from which the configuration should be downloaded",
+    ),
+    user: str = typer.Option(
+        "",
+        "-u",
+        "--user",
+        help="The name of the VPN user whose client configuration should be downloaded",
+    ),
+    password: str = typer.Option("", "-p", "--password", help="The password of the VPN user"),
+    debug: bool = DEBUG,
+) -> None:
+    """Download the VPN client configuration from a bastion node in a given region."""
+    with run_operation(debug=debug):
+        download(NodeTarget(node_type, cloud, region), user=user, password=password)
+
+
+def start_tunnel(
+    node_type: str = NODE_TYPE,
+    cloud: str = CLOUD,
+    region: str | None = REGION,
+    tunnel_type: str | None = typer.Option(
+        None,
+        "-t",
+        "--type",
+        help=(
+            "Tunnel type: udp_over_tcp | udp_over_icmp | udp_over_udp | "
+            "udp_over_udp_with_fec | tcp_over_udp_with_fec"
+        ),
+    ),
+    debug: bool = DEBUG,
+) -> None:
+    """Start tunnel services that obfuscate VPN traffic to a bastion node.
+
+    Available for OpenVPN nodes (``ovpn``) with traffic masking.
+    """
+    with run_operation(debug=debug):
+        command = prepare_tunnel(NodeTarget(node_type, cloud, region), tunnel_type)
+        subprocess.run(command, check=False)
