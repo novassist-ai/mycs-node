@@ -63,6 +63,17 @@ _USAGE = {
     ),
     "start_node": _Usage("This CLI command starts a node that is off.", (_REGION,)),
     "stop_node": _Usage("This CLI command stops a node that is on.", (_REGION,)),
+    "configure_router": _Usage(
+        "This CLI command installs the VPN of an IPsec node on the router.",
+        (
+            _REGION,
+            ("-u|--user <USERNAME>", "The name of the VPN user"),
+            ("-p|--password <PASSWORD>", "The password of the VPN user"),
+        ),
+    ),
+    "connect_router": _Usage(
+        "This CLI command connects the router to a node.", (_REGION,)
+    ),
     "ssh_node": _Usage("This CLI command connects to a node with SSH.", (_REGION,)),
 }
 

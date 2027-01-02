@@ -8,6 +8,7 @@ import platform
 import shutil
 import ssl
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -27,7 +28,7 @@ from vpn_node_builder.core.node_output import (
 )
 from vpn_node_builder.core.output import emit, is_captured
 from vpn_node_builder.core.workspace import deployment_name
-from vpn_node_builder.operations.deployment import open_deployment
+from vpn_node_builder.operations.deployment import Deployment, open_deployment
 from vpn_node_builder.operations.target import NodeTarget
 
 # Maximum time to wait for the node, for all files of one command.
@@ -140,14 +141,7 @@ def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None
     if vpn_type not in {"openvpn", "ipsec"}:
         raise VpnNodeBuilderError(f"Unknown VPN type '{vpn_type}'.")
 
-    files = _NodeFiles(
-        url=f"https://{_web_host(output)}/static/~{user}",
-        user=user,
-        password=password,
-        # A node that is not certified has a self-signed certificate.
-        skip_ssl=deployment.environ.get("TF_VAR_certify_bastion") in {None, "", "false"},
-        deadline=time.monotonic() + DOWNLOAD_WAIT_SECONDS,
-    )
+    files = _node_files(deployment, output, user, password)
     emit(f'\n[green]Downloading VPN configs from "{escape(files.url)}/"...[/green]')
 
     # Only an OpenVPN node makes the client_tunnel script.
@@ -157,8 +151,9 @@ def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None
     node_name = output_text(output, "cb_vpc_name") or "node"
     configs_dir = deployment.recipe.workspace.working_dir / "configs" / node_name
     configs_dir.mkdir(parents=True, exist_ok=True)
-    config_name = deployment_name(deployment.workspace_name, target.cloud, target.region)
-    config_name += ".ovpn" if vpn_type == "openvpn" else ".mobileconfig"
+    config_name = _config_name(deployment) + (
+        ".ovpn" if vpn_type == "openvpn" else ".mobileconfig"
+    )
 
     os_type = platform.system()
     if os_type == "Darwin":
@@ -184,6 +179,34 @@ def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None
             "Unable to determine OS type for VPN download. "
             f"Download manually from {files.url}"
         )
+
+
+def _node_files(
+    deployment: Deployment, output: dict[str, Any], user: str, password: str
+) -> _NodeFiles:
+    return _NodeFiles(
+        url=f"https://{_web_host(output)}/static/~{user}",
+        user=user,
+        password=password,
+        # A node that is not certified has a self-signed certificate.
+        skip_ssl=deployment.environ.get("TF_VAR_certify_bastion") in {None, "", "false"},
+        deadline=time.monotonic() + DOWNLOAD_WAIT_SECONDS,
+    )
+
+
+def _config_name(deployment: Deployment) -> str:
+    target = deployment.target
+    return deployment_name(deployment.workspace_name, target.cloud, target.region)
+
+
+def read_ipsec_profile(deployment: Deployment, *, user: str, password: str) -> bytes:
+    """Return the ``.mobileconfig`` profile of a user. Do not keep it in the project."""
+    output = read_node_output(deployment.output_path)
+    with tempfile.TemporaryDirectory() as directory:
+        files = _node_files(deployment, output, user, password)
+        return files.download(
+            f"{_config_name(deployment)}.mobileconfig", Path(directory)
+        ).read_bytes()
 
 
 def _request_open(request: Path, profile: Path) -> None:

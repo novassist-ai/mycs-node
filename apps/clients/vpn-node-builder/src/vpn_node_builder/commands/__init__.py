@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typer
 
-from vpn_node_builder.commands import deploy, nodes, project
+from vpn_node_builder.commands import deploy, nodes, project, router
 
 
 def register_commands(app: typer.Typer) -> None:
@@ -21,4 +21,10 @@ def register_commands(app: typer.Typer) -> None:
     app.command("start-node")(nodes.start_node)
     app.command("stop-node")(nodes.stop_node)
     app.command("ssh-node")(nodes.ssh_node)
+    app.command("setup-router")(router.setup_router)
+    app.command("show-router")(router.show_router)
+    app.command("configure-router")(router.configure_router)
+    app.command("connect-router")(router.connect_router)
+    app.command("disconnect-router")(router.disconnect_router)
+    app.command("remove-router")(router.remove_router)
     app.command("doctor")(project.doctor)
