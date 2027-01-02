@@ -114,6 +114,9 @@ docker run --rm ghcr.io/novassist-ai/vpn-node-builder:dev --version
 docker run --rm ghcr.io/novassist-ai/vpn-node-builder:dev doctor
 ```
 
+The build does not copy local files, for example Terraform lock files and credentials. The file
+`.dockerignore` in the repository root lists them.
+
 `vpnb-dev` then uses your local image. To go back to the published image, run
 `vpnb-dev update`.
 
