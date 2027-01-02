@@ -3,17 +3,43 @@
 from __future__ import annotations
 
 from collections import deque
-from typing import Any
+from typing import Any, Self
 
+from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
+from textual.events import MouseDown, MouseMove, MouseUp
+from textual.geometry import Offset
 from textual.reactive import reactive
+from textual.selection import Selection
+from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import RichLog
 
 MAX_LINES = 20_000
+DRAG_SCROLL_SECONDS = 0.05
+
+
+def _separators(source: str, rows: list[str]) -> list[str]:
+    """Return the text between each row on the screen and the row before it.
+
+    This is a line break, or the spaces at which the pane wrapped a long line.
+    """
+    separators = []
+    position = 0
+    for row in rows:
+        start = source.find(row, position) if row else -1
+        gap = source[position:start] if start > 0 else "\n"
+        separators.append("\n" if "\n" in gap else gap)
+        position = max(position, start + len(row))
+    return separators
 
 
 class OutputPane(RichLog):
     """A log that follows the newest line until the user scrolls up.
+
+    The user can select text with the mouse, and the pane copies it. Textual can
+    select text in other widgets, but not in a ``RichLog``.
 
     The parent has the border, thus it can show other widgets in the same pane.
     """
@@ -23,8 +49,14 @@ class OutputPane(RichLog):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(wrap=True, max_lines=MAX_LINES, **kwargs)
         self._history: deque[Any] = deque(maxlen=MAX_LINES)
+        self._separators: deque[str] = deque()  # One for each row in "lines".
+        self._drag_start: Offset | None = None
+        self._drag_pointer = Offset()
 
     def on_mount(self) -> None:
+        self._drag_timer = self.set_interval(
+            DRAG_SCROLL_SECONDS, self._scroll_while_dragging, pause=True
+        )
         self._show_state()
 
     def add(self, content: Any) -> None:
@@ -90,6 +122,109 @@ class OutputPane(RichLog):
 
     def on_mouse_scroll_up(self) -> None:
         self._pause()
+
+    # --- Selection ---
+    #
+    # A position in a selection is a column and a row number. The row number does
+    # not change when the log removes its oldest rows.
+
+    def write(self, content: Any, *args: Any, **kwargs: Any) -> Self:
+        old_end = self._start_line + len(self.lines)
+        super().write(content, *args, **kwargs)
+        added = self._start_line + len(self.lines) - old_end
+        rows = [line.text.rstrip() for line in self.lines[len(self.lines) - added :]]
+        source = content.plain if isinstance(content, Text) else str(content)
+        self._separators.extend(_separators(source, rows))
+        while len(self._separators) > len(self.lines):
+            self._separators.popleft()
+        return self
+
+    def clear(self) -> Self:
+        self.screen.clear_selection()
+        self._separators.clear()
+        return super().clear()
+
+    def _position(self, pointer: Offset) -> Offset:
+        """Return the text position at the pointer, or the nearest one."""
+        size = self.scrollable_content_region.size
+        x = min(max(pointer.x, 0), size.width) + self.scroll_offset.x
+        y = min(max(pointer.y, 0), size.height - 1) + self.scroll_offset.y
+        return Offset(x, y + self._start_line)
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        if event.button == 1:
+            self._drag_start = self._position(event.offset)
+            self._drag_pointer = event.offset
+            self.capture_mouse()
+
+    def on_mouse_move(self, event: MouseMove) -> None:
+        if self._drag_start is not None and event.offset != self._drag_pointer:
+            self._drag_pointer = event.offset
+            self._pause()  # New output must not move the text below the pointer.
+            self._drag_timer.resume()
+            self._select()
+
+    def on_mouse_up(self, event: MouseUp) -> None:
+        if self._drag_start is None:
+            return
+        self._drag_start = None
+        self._drag_timer.pause()
+        self.release_mouse()
+        text = self.screen.get_selected_text()
+        if text:
+            self.app.copy_to_clipboard(text)
+            self.notify(
+                "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
+                "you select it.",
+                title="Copied",
+            )
+
+    def _scroll_while_dragging(self) -> None:
+        """Scroll while the user holds the pointer above or below the pane."""
+        y = self._drag_pointer.y
+        bottom = self.scrollable_content_region.height
+        if y < 0 or y >= bottom:
+            self.scroll_to(y=self.scroll_y + (-1 if y < 0 else 1), animate=False, immediate=True)
+            self._select()
+
+    def _select(self) -> None:
+        if self._drag_start is not None:
+            end = self._position(self._drag_pointer)
+            self.screen.selections = {self: Selection.from_offsets(self._drag_start, end)}
+
+    def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        """Return the selected text, without the line breaks that the pane added."""
+        parts: list[str] = []
+        rows = zip(self.lines, self._separators, strict=True)
+        for number, (line, separator) in enumerate(rows, self._start_line):
+            span = selection.get_span(number)
+            if span is not None:
+                start, end = span
+                text = line.text.rstrip()
+                parts += [separator if parts else "", text[start : None if end < 0 else end]]
+        return "".join(parts), "\n"
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        selection = self.text_selection
+        row = self.scroll_offset.y + y
+        span = selection.get_span(row + self._start_line) if selection else None
+        if span is None or row >= len(self.lines):
+            return strip
+        # Show the same text that get_selection returns, but show an empty row too.
+        last = max(len(self.lines[row].text.rstrip()), 1)
+        left = self.scroll_offset.x
+        start = max(span[0] - left, 0)
+        end = (last if span[1] < 0 else min(span[1], last)) - left
+        if end <= start:
+            return strip
+        # Keep the color of the text. The theme gives only a background.
+        theme = self.screen.get_component_rich_style("screen--selection")
+        style = Style(bgcolor=theme.bgcolor)
+        selected = Segment.apply_style(strip.crop(start, end), post_style=style)
+        return Strip.join(
+            [strip.crop(0, start), Strip(selected), strip.crop(end, strip.cell_length)]
+        )
 
     def _show_state(self) -> None:
         if not isinstance(self.parent, Widget):

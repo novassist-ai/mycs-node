@@ -560,6 +560,63 @@ def test_a_new_directory_has_the_name_that_the_user_knows(
     dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=_make_empty)
 
 
+def test_selected_output_is_copied(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        copied: list[str] = []
+        monkeypatch.setattr(s.app, "copy_to_clipboard", copied.append)
+        output = s.app.output
+
+        async def drag(start: tuple[int, int], end: tuple[int, int]) -> str:
+            await s.pilot.mouse_down(output, offset=start)
+            await s.pilot.hover(output, offset=end)
+            await s.pilot.pause()
+            await s.pilot.mouse_up(output, offset=end)
+            await s.pilot.pause()
+            return copied[-1]
+
+        long_line = " ".join(f"word{number}" for number in range(30))
+        output.start("test")
+        for content in ("first line", "", Text(f"  {long_line}"), "last line"):
+            output.add(content)
+        await s.pilot.pause()
+        rows = len(output.lines)
+        assert rows > 4  # The pane wrapped the long line.
+        assert await drag((6, 0), (4, rows - 1)) == f"line\n\n  {long_line}\nlast"
+        # Also from the end to the start, and with the pointer out of the pane.
+        assert await drag((4, rows - 1), (-5, 1)) == f"\n  {long_line}\nlast"
+        assert await drag((0, 0), (5, 0)) == "first"
+        selected, other = (seg for seg in output.render_line(0) if seg.text.strip())
+        assert (selected.text, other.text.strip()) == ("first", "line")
+        assert selected.style.bgcolor != other.style.bgcolor
+        assert selected.style.color == other.style.color
+        # A click only removes the selection.
+        await s.pilot.click(output, offset=(2, 0))
+        await s.pilot.pause()
+        assert len(copied) == 3
+        assert output.text_selection is None
+
+        # A selection continues above the pane, and stays when old rows are removed.
+        output.start("test")
+        for number in range(200):
+            output.add(f"row {number}")
+        await s.pilot.pause()
+        await s.pilot.mouse_down(output, offset=(7, 0))
+        await s.pilot.hover(output, offset=(0, -1))
+        first = output.scroll_offset.y
+        await s.until(lambda: output.scroll_offset.y < first - 5)
+        await s.pilot.mouse_up(output, offset=(0, -1))
+        await s.pilot.pause()
+        assert len(copied[-1].splitlines()) > 5
+        output.max_lines = 200
+        output.add("one more row")
+        selection = output.text_selection
+        assert selection is not None
+        assert output.get_selection(selection)[0] == copied[-1]
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
 def test_deploy_form_prints_inputs_only_for_a_recipe_that_has_them(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         await s.ready()

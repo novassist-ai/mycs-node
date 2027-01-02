@@ -181,6 +181,16 @@ Use the Tab key, the arrow keys and Enter, or the mouse. These keys are also ava
 The output scrolls to the newest line. If you scroll up, it stays at that position. To
 continue, go back to the bottom or push `f`.
 
+To copy text from the output, select it with the mouse. `vpnb` copies it when you release
+the button. Not all terminals permit this:
+
+- **iTerm2**: Set **Settings > General > Selection > Applications in terminal may access
+  clipboard**. As an alternative, hold Option while you select the text, and push Cmd-C.
+- **Terminal** of macOS: It does not permit this. Push `z` to hide the actions, hold Fn while
+  you select the text, and push Cmd-C.
+
+The full text is also in the log file that the output shows.
+
 The dashboard shows the direct command for each operation. You can copy this command into
 a script.
 
