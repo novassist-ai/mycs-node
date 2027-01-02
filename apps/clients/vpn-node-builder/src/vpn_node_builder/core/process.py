@@ -14,6 +14,9 @@ from vpn_node_builder.core.debug import debug_detail, is_debug
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.output import emit_line, emit_trace, is_captured
 
+# The maximum number of characters of command output in an error message.
+MAX_ERROR_DETAIL = 1200
+
 
 @dataclass(frozen=True)
 class CommandResult:
@@ -27,6 +30,15 @@ class ConsoleFilter(Protocol):
     def feed(self, line: str) -> Sequence[str]: ...
 
     def flush(self) -> Sequence[str]: ...
+
+
+def _shown(args: Sequence[str]) -> str:
+    """Return the command for a message. Hide the value of ``--password``."""
+    shown = list(args)
+    for index, arg in enumerate(args[:-1]):
+        if arg == "--password":
+            shown[index + 1] = "***"
+    return " ".join(shown)
 
 
 def _s3_bucket_from_args(args: Sequence[str]) -> str | None:
@@ -43,7 +55,7 @@ def friendly_command_error(
     detail: str,
 ) -> str:
     """Map known cloud/CLI failures to concise, actionable messages."""
-    joined = " ".join(args)
+    joined = _shown(args)
     text = detail or ""
     lower = text.lower()
     bucket = _s3_bucket_from_args(args)
@@ -119,12 +131,12 @@ def friendly_command_error(
             "GOOGLE_PROJECT in cloud-creds.sh."
         )
 
-    # Default: keep command + detail, but trim huge terraform color dumps a bit.
+    # Default: show the command and the end of its output, which contains the cause.
     cleaned = re.sub(r"\x1b\[[0-9;]*m", "", text).strip()
-    if cleaned and len(cleaned) > 1200:
+    if cleaned and len(cleaned) > MAX_ERROR_DETAIL:
         cleaned = (
-            cleaned[:1200].rstrip()
-            + "\n… (truncated; re-run with -d/--debug for full output)"
+            "… (truncated; re-run with -d/--debug for full output)\n"
+            + cleaned[-MAX_ERROR_DETAIL:].lstrip()
         )
     return (
         f"Command failed ({returncode}): {joined}"
@@ -164,7 +176,7 @@ def run_cmd(
     if not capture and is_captured():
         return _stream_cmd(args, environ=environ, cwd=cwd, check=check)
     if is_debug():
-        emit_trace(f"+ {' '.join(args)}")
+        emit_trace(f"+ {_shown(args)}")
 
     completed = subprocess.run(
         list(args),
@@ -220,7 +232,7 @@ def run_cmd_tee(
     of a failed command contains only the filtered lines.
     """
     if is_debug():
-        emit_trace(f"+ {' '.join(args)}")
+        emit_trace(f"+ {_shown(args)}")
 
     env = dict(environ) if environ is not None else None
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -263,3 +275,11 @@ def run_cmd_tee(
     if check and result.returncode != 0:
         _raise_command_failed(replace(result, stdout="\n".join(shown)))
     return result
+
+
+def run_interactive(args: Sequence[str]) -> int:
+    """Give the terminal to a command, and wait for its end. Return its exit code."""
+    try:
+        return subprocess.run(list(args), check=False).returncode
+    except OSError as exc:
+        raise VpnNodeBuilderError(f"Could not run {args[0]}: {exc.strerror}.") from exc

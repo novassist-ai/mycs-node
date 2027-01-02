@@ -10,6 +10,12 @@ from pathlib import Path
 
 from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.core.debug import debug_detail, debug_step
+from vpn_node_builder.core.node_output import (
+    OUTPUT_FILENAME,
+    first_instance,
+    output_value,
+    read_node_output,
+)
 from vpn_node_builder.core.output import emit
 from vpn_node_builder.terraform.backend import (
     build_backend_config,
@@ -76,7 +82,6 @@ def has_other_providers(template_dir: Path, tf_dir: Path) -> bool:
 def terraform_init(
     *,
     node_type: str,
-    cloud: str,
     region: str | None,
     base_name: str,
     template_dir: Path,
@@ -85,7 +90,7 @@ def terraform_init(
     session: CloudSession,
     environ: MutableMapping[str, str],
 ) -> None:
-    _ = cloud
+    """Initialize Terraform. Make the remote state storage if it does not exist."""
     backend_name = backend or ""
     debug_step(
         f"terraform init (backend={backend_name or 'none'}, "
@@ -146,7 +151,8 @@ def terraform_apply(
     work_dir: Path,
     environ: MutableMapping[str, str],
     replace: Sequence[str] = (),
-) -> Path:
+) -> None:
+    """Deploy, and write the outputs and the SSH keys of the node."""
     start = time.time()
     apply_log = work_dir / "apply.log"
     debug_step("terraform apply")
@@ -168,8 +174,11 @@ def terraform_apply(
         environ=environ,
         capture=True,
     )
-    output_path = work_dir / "output.json"
-    output_path.write_text(output.stdout, encoding="utf-8")
+    output_path = work_dir / OUTPUT_FILENAME
+    # The dashboard can read the file at this moment. Replace it in one step.
+    new_path = output_path.with_suffix(".new")
+    new_path.write_text(output.stdout, encoding="utf-8")
+    new_path.replace(output_path)
     _write_ssh_keys(output_path, work_dir)
 
     elapsed = int(time.time() - start)
@@ -177,28 +186,23 @@ def terraform_apply(
     emit(
         f"[green]Deploy operation completed in {minutes}m and {seconds}s.[/green]"
     )
-    return output_path
 
 
 def _write_ssh_keys(output_path: Path, work_dir: Path) -> None:
-    data = json.loads(output_path.read_text(encoding="utf-8"))
-    instances = data.get("cb_managed_instances", {}).get("value") or []
-    if instances:
-        first = instances[0]
-        name = str(first.get("name") or "instance")
-        ssh_key = first.get("ssh_key")
-        if ssh_key:
-            key_path = work_dir / f"{name}-ssh-key.pem"
-            key_path.write_text(str(ssh_key), encoding="utf-8")
-            key_path.chmod(0o600)
-    default_entry = data.get("cb_default_ssh_private_key") or data.get(
-        "cb_default_openssh_private_key"
-    )
-    default_key = (default_entry or {}).get("value")
-    if default_key and default_key != "null":
-        key_path = work_dir / "default-ssh-key.pem"
-        key_path.write_text(str(default_key), encoding="utf-8")
-        key_path.chmod(0o600)
+    """Write the SSH keys of the node, so that only the user can read them."""
+    output = read_node_output(output_path)
+    instance = first_instance(output)
+    keys = {
+        f"{instance.get('name') or 'instance'}-ssh-key.pem": instance.get("ssh_key"),
+        "default-ssh-key.pem": output_value(output, "cb_default_ssh_private_key")
+        or output_value(output, "cb_default_openssh_private_key"),
+    }
+    for name, key in keys.items():
+        if key:
+            path = work_dir / name
+            path.touch(mode=0o600)
+            path.chmod(0o600)
+            path.write_text(str(key), encoding="utf-8")
 
 
 def terraform_destroy(
@@ -217,9 +221,7 @@ def terraform_destroy(
         log_path=apply_log,
         console_filter=compose_filters(HideRandomStringFilter()),
     )
-    output_path = work_dir / "output.json"
-    if output_path.exists():
-        output_path.unlink()
+    (work_dir / OUTPUT_FILENAME).unlink(missing_ok=True)
 
 
 def _split_resource_list(raw: str) -> list[str]:
@@ -271,12 +273,4 @@ def resources_to_replace(
                 defaults=_DEFAULT_DATA_RESOURCES,
             )
         )
-    # Preserve order while dropping duplicates.
-    seen: set[str] = set()
-    unique: list[str] = []
-    for resource in resources:
-        if resource in seen:
-            continue
-        seen.add(resource)
-        unique.append(resource)
-    return unique
+    return list(dict.fromkeys(resources))  # Remove duplicates, but keep the order.

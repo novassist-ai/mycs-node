@@ -13,7 +13,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Collapsible, Input, Label, Select, Static
 
-from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.errors import error_text
 from vpn_node_builder.core.output import capture_output
 from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.operations.target import NodeTarget
@@ -70,6 +70,8 @@ class ConfirmDialog(Dialog[bool]):
 
 
 class MessageDialog(Dialog[bool]):
+    """Show a text until the user closes it."""
+
     def __init__(self, title: str, text: str) -> None:
         super().__init__()
         self._title = title
@@ -123,9 +125,8 @@ class VpnUserDialog(Dialog[tuple[str, str]]):
                 yield Button("Cancel", id="cancel")
 
     def _values(self) -> tuple[str, str]:
-        return self.query_one("#user", Input).value.strip(), self.query_one(
-            "#password", Input
-        ).value
+        user = self.query_one("#user", Input).value.strip()
+        return user, self.query_one("#password", Input).value
 
     @on(Input.Changed)
     def _check(self) -> None:
@@ -228,6 +229,7 @@ class DeployDialog(Dialog[DeployRequest]):
         return NodeTarget(node_type, cloud, region)
 
     def _request(self, *, show: bool) -> DeployRequest | None:
+        """Return what the user selected, or None when a value is missing."""
         target = self._target()
         if target is None:
             return None
@@ -244,6 +246,7 @@ class DeployDialog(Dialog[DeployRequest]):
         )
 
     def _update(self) -> None:
+        """Show the direct command, and permit the buttons when it is complete."""
         request = self._request(show=False)
         for name in ("plan", "deploy"):
             self.query_one(f"#{name}", Button).disabled = request is None
@@ -295,8 +298,8 @@ class DeployDialog(Dialog[DeployRequest]):
         with capture_output(lambda _: None):
             try:
                 regions = self._choices.regions_of(cloud)
-            except VpnNodeBuilderError as exc:
-                problem = str(exc).splitlines()[0]
+            except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
+                problem = error_text(exc).splitlines()[0]
         if self.app.is_running:
             self.app.call_from_thread(self._show_regions, cloud, regions, problem)
 

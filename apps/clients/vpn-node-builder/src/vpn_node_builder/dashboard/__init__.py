@@ -1,4 +1,10 @@
-"""The full-screen dashboard. This is the only part of vpnb that uses Textual."""
+"""The full-screen dashboard. This is the only part of vpnb that uses Textual.
+
+- ``app``: the screen, the keys, and the thread that runs an operation.
+- ``actions``: the actions, and the command that each action matches.
+- ``node_table``, ``action_list``, ``output_pane``: the three parts of the screen.
+- ``dialogs``: the questions and the deploy options.
+"""
 
 from __future__ import annotations
 

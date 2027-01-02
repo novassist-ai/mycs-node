@@ -2,27 +2,31 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import dataclass
-from pathlib import Path
+from typing import Any
 
 from vpn_node_builder.core.debug import debug_detail, debug_step
 from vpn_node_builder.core.environment import source_shell_files
+from vpn_node_builder.core.node_output import (
+    OUTPUT_FILENAME,
+    first_instance,
+    output_text,
+    output_value,
+    read_node_output,
+)
 from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
-from vpn_node_builder.core.workspace import deployment_folder
-from vpn_node_builder.operations.context import prepare_command_context, resolve_deployment
-from vpn_node_builder.operations.target import NodeTarget, command_line
+from vpn_node_builder.operations.context import INPUT_VARS_FILENAME
+from vpn_node_builder.operations.deployment import Deployment, open_deployment
+from vpn_node_builder.operations.target import NodeTarget, command_line, path_label
 from vpn_node_builder.terraform.lifecycle import (
     has_other_providers,
     has_remote_modules,
     resources_to_replace,
     terraform_apply,
-    terraform_init,
     terraform_plan,
 )
-from vpn_node_builder.terraform.region import set_cloud_region
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,7 @@ class DeployRequest:
     dev: bool = False
 
     def command(self, *, debug: bool = False) -> str:
+        """Return the direct command that does the same."""
         flags = {
             "-c": self.clean,
             "-i": self.init,
@@ -52,176 +57,108 @@ class DeployRequest:
         return command_line("deploy-node", self.target, options, debug=debug)
 
 
-def _write_dependent_inputs(
-    *,
-    run_dir: Path,
-    workspace_root: Path,
-    input_node: str,
-    input_node_cloud: str,
-    region: str | None,
-    environ: dict[str, str],
-    verbose: bool,
-) -> None:
-    input_vars = run_dir / "input-vars.sh"
-    lines = [f"# inputs from node '{input_node}'"]
-    if region:
-        output_file = (
-            workspace_root / input_node / input_node_cloud / region / "output.json"
-        )
-    else:
-        output_file = workspace_root / input_node / input_node_cloud / "output.json"
-    if output_file.is_file():
-        data = json.loads(output_file.read_text(encoding="utf-8"))
-        for name, entry in data.items():
-            val = entry.get("value") if isinstance(entry, dict) else entry
-            # Escape single quotes for shell-safe export
-            rendered = str(val).replace("'", "'\"'\"'")
-            lines.append(f"export TF_VAR_{name}='{rendered}'")
-            if verbose:
-                emit(f"  [bold]{name}[/bold] = \"{val}\"")
-    input_vars.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    environ.update(source_shell_files([input_vars], environ=environ))
-
-
 def deploy(request: DeployRequest) -> None:
     """Create or update the node, or only show the plan."""
-    target = request.target
     debug_step("prepare workspace and environment")
-    ctx = prepare_command_context()
-    validated, run_dir = resolve_deployment(
-        ctx,
-        node_type=target.node_type,
-        cloud=target.cloud,
-        region=target.region,
-        command="deploy_node",
-    )
-    env = ctx.environ
-    output_json = run_dir / "output.json"
-    deployed: dict = {}
-    if output_json.is_file():
-        deployed = json.loads(output_json.read_text(encoding="utf-8"))
-    apply_vpn_type(
-        env,
-        deployed_vpn_type=(deployed.get("cb_vpn_type") or {}).get("value"),
-    )
-    debug_detail(f"{VPN_TYPE_VAR}={env[VPN_TYPE_VAR]}")
+    deployment = open_deployment(request.target, "deploy_node")
+    recipe, run_dir, environ = deployment.recipe, deployment.run_dir, deployment.environ
+
+    path = deployment.output_path
+    deployed = read_node_output(path) if path.is_file() else {}
+    apply_vpn_type(environ, deployed_vpn_type=output_value(deployed, "cb_vpn_type"))
+    debug_detail(f"{VPN_TYPE_VAR}={environ[VPN_TYPE_VAR]}")
+    environ["TF_VAR_idle_action"] = _idle_action(request, deployed)
 
     run_dir.mkdir(parents=True, exist_ok=True)
-    base_name = deployment_folder(validated.workspace, env)
+    if recipe.input_node:
+        _load_inputs(deployment, show_values=request.dev)
+    deployment.set_region()
     debug_detail(
-        f"workspace={base_name} backend={validated.backend} "
-        f"run_dir={run_dir} name={env.get('TF_VAR_name', '(pending)')}"
+        f"workspace={deployment.workspace_name} backend={recipe.backend} "
+        f"run_dir={run_dir} TF_VAR_name={environ.get('TF_VAR_name')}"
     )
-    env["TF_VAR_cb_local_state_path"] = str(run_dir / "state")
-
-    if request.no_idle_shutdown:
-        env["TF_VAR_idle_action"] = ""
-    else:
-        if deployed:
-            idle = deployed.get("cb_idle_action", {}).get("value", "shutdown")
-            env["TF_VAR_idle_action"] = str(idle if idle not in (None, "null") else "shutdown")
-        else:
-            env["TF_VAR_idle_action"] = "shutdown"
-
-    if validated.input_node and validated.input_node_cloud:
-        if request.dev:
-            emit(
-                f"\n[green bold]Deploying recipe with inputs from node "
-                f"'{validated.input_node}'...[/green bold]\n"
-            )
-        debug_step(
-            f"load dependent inputs from "
-            f"{validated.input_node}/{validated.input_node_cloud}"
-        )
-        _write_dependent_inputs(
-            run_dir=run_dir,
-            workspace_root=validated.workspace.workspace_root,
-            input_node=validated.input_node,
-            input_node_cloud=validated.input_node_cloud,
-            region=target.region,
-            environ=env,
-            verbose=request.dev,
-        )
-
-    debug_step(f"set cloud region ({target.cloud}/{target.region or '-'})")
-    set_cloud_region(
-        target.cloud,
-        target.region,
-        base_name=base_name,
-        backend=validated.backend,
-        session=ctx.session,
-        environ=env,
-    )
-    debug_detail(f"TF_VAR_name={env.get('TF_VAR_name')}")
-
-    tf_dir = run_dir / ".terraform"
-    if request.clean:
-        debug_step("clean terraform workspace context")
-        for path in run_dir.glob(".terraform*"):
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-        terraform_init(
-            node_type=validated.node_type,
-            cloud=target.cloud,
-            region=target.region,
-            base_name=base_name,
-            template_dir=validated.template_dir,
-            work_dir=run_dir,
-            backend=validated.backend,
-            session=ctx.session,
-            environ=env,
-        )
-    elif (
-        request.init
-        or not tf_dir.exists()
-        or has_remote_modules(tf_dir)
-        or has_other_providers(validated.template_dir, tf_dir)
-    ):
-        terraform_init(
-            node_type=validated.node_type,
-            cloud=target.cloud,
-            region=target.region,
-            base_name=base_name,
-            template_dir=validated.template_dir,
-            work_dir=run_dir,
-            backend=validated.backend,
-            session=ctx.session,
-            environ=env,
-        )
-    else:
-        debug_detail("skipping terraform init (.terraform already present)")
+    _init_if_necessary(deployment, request)
 
     replace: list[str] = []
     if request.rebuild or request.upgrade:
         replace = resources_to_replace(
-            validated.template_dir, target.cloud, include_data_store=request.rebuild
+            recipe.template_dir, request.target.cloud, include_data_store=request.rebuild
         )
         debug_detail(f"replace: {', '.join(replace)}")
 
-    if validated.input_node:
-        env.pop("TF_VAR_name", None)
+    if recipe.input_node:
+        # A recipe that uses a different node makes its own name.
+        environ.pop("TF_VAR_name", None)
 
-    if request.show:
-        terraform_plan(
-            template_dir=validated.template_dir,
-            work_dir=run_dir,
-            environ=env,
-            replace=replace,
-        )
-        return
-
-    output_path = terraform_apply(
-        template_dir=validated.template_dir,
-        work_dir=run_dir,
-        environ=env,
-        replace=replace,
+    terraform = terraform_plan if request.show else terraform_apply
+    terraform(
+        template_dir=recipe.template_dir, work_dir=run_dir, environ=environ, replace=replace
     )
-    data = json.loads(output_path.read_text(encoding="utf-8"))
-    node_description = data.get("cb_node_description", {}).get("value") or ""
-    instances = data.get("cb_managed_instances", {}).get("value") or []
-    bastion_description = ""
-    if instances:
-        bastion_description = str(instances[0].get("description") or "")
-    emit(f"\n{node_description}\n\n{bastion_description}")
+    if not request.show:
+        _show_result(deployment)
+
+
+def _idle_action(request: DeployRequest, deployed: dict[str, Any]) -> str:
+    """Return what an idle node does. An update keeps the value of the node.
+
+    An empty value tells the node that it must never stop.
+    """
+    if request.no_idle_shutdown:
+        return ""
+    current = output_value(deployed, "cb_idle_action")
+    return "shutdown" if current is None else str(current)
+
+
+def _load_inputs(deployment: Deployment, *, show_values: bool) -> None:
+    """Give the outputs of a different node to the recipe, as ``TF_VAR`` variables.
+
+    Also write them to a file, because ``destroy-node`` needs them later.
+    """
+    recipe = deployment.recipe
+    source = path_label(recipe.input_node, recipe.input_node_cloud, deployment.target.region)
+    if show_values:
+        emit(f"\nDeploying recipe with inputs from node '{source}'...\n", markup=False)
+    debug_step(f"load dependent inputs from {source}")
+
+    output_path = recipe.workspace.workspace_root / source / OUTPUT_FILENAME
+    output = read_node_output(output_path) if output_path.is_file() else {}
+    lines = [f"# inputs from node '{recipe.input_node}'"]
+    for name, entry in output.items():
+        value = entry.get("value") if isinstance(entry, dict) else entry
+        quoted = str(value).replace("'", "'\"'\"'")
+        lines.append(f"export TF_VAR_{name}='{quoted}'")
+        if show_values:
+            emit(f'  {name} = "{value}"', markup=False)
+    path = deployment.run_dir / INPUT_VARS_FILENAME
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    deployment.environ.update(source_shell_files([path], environ=deployment.environ))
+
+
+def _init_if_necessary(deployment: Deployment, request: DeployRequest) -> None:
+    """Initialize Terraform if the user asks for it, or if its files are not correct."""
+    if request.clean:
+        debug_step("clean terraform workspace context")
+        for path in deployment.run_dir.glob(".terraform*"):
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+
+    tf_dir = deployment.run_dir / ".terraform"
+    if (
+        request.init
+        or not tf_dir.exists()
+        or has_remote_modules(tf_dir)
+        or has_other_providers(deployment.recipe.template_dir, tf_dir)
+    ):
+        deployment.init_terraform()
+    else:
+        debug_detail("skipping terraform init (.terraform already present)")
+
+
+def _show_result(deployment: Deployment) -> None:
+    """Show the descriptions that the recipe gives for the node."""
+    output = read_node_output(deployment.output_path)
+    node = output_text(output, "cb_node_description")
+    bastion = first_instance(output).get("description") or ""
+    emit(f"\n{node}\n\n{bastion}", markup=False)

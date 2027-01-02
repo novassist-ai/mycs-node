@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import signal
-import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -18,13 +16,12 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Footer, Label, OptionList, Static
-from textual.widgets.option_list import Option
 
 from vpn_node_builder.cloud.nodes import NodeRecord
 from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, configured_clouds
 from vpn_node_builder.core.debug import set_debug
-from vpn_node_builder.core.environment import BUILD_VARS_FILENAME, CLOUD_CREDS_FILENAME
-from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.environment import CONTROL_FILENAMES
+from vpn_node_builder.core.errors import VpnNodeBuilderError, error_text
 from vpn_node_builder.core.eula import (
     EULA_URL,
     eula_accepted_path,
@@ -32,7 +29,9 @@ from vpn_node_builder.core.eula import (
     should_skip_eula,
 )
 from vpn_node_builder.core.output import capture_output
+from vpn_node_builder.core.process import run_interactive
 from vpn_node_builder.core.version import resolve_version
+from vpn_node_builder.core.vpn_type import TUNNEL_TYPES
 from vpn_node_builder.core.workspace import (
     WorkspaceContext,
     clouds_enabled,
@@ -42,12 +41,8 @@ from vpn_node_builder.core.workspace import (
     list_child_dirs,
     set_working_dir,
 )
-from vpn_node_builder.dashboard.actions import (
-    NODE_ACTIONS,
-    WORKSPACE_ACTIONS,
-    node_actions,
-    unavailable_reason,
-)
+from vpn_node_builder.dashboard.action_list import ActionList
+from vpn_node_builder.dashboard.actions import ACTIONS, NODE_ACTIONS, unavailable_reason
 from vpn_node_builder.dashboard.dialogs import (
     ChoiceDialog,
     ConfirmDialog,
@@ -56,14 +51,12 @@ from vpn_node_builder.dashboard.dialogs import (
     MessageDialog,
     VpnUserDialog,
 )
+from vpn_node_builder.dashboard.node_table import NodeTable
 from vpn_node_builder.dashboard.output_pane import OutputPane
 from vpn_node_builder.operations import destroy, doctor, init, nodes, regions, tunnel, vpn_config
 from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
 from vpn_node_builder.operations.target import NodeTarget, command_line
-
-_ACTIONS = {action.id: action for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS)}
-_STATE_STYLES = {"running": "green", "stopped": "yellow", "unknown": "red"}
 
 
 @contextmanager
@@ -76,8 +69,16 @@ def _ignore_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGINT, previous)
 
 
+def _has_control_files(directory: Path) -> bool:
+    return all((directory / name).is_file() for name in CONTROL_FILENAMES)
+
+
 class Dashboard(App[None]):
-    """Deployed nodes at the top, actions on the left, output on the right."""
+    """Deployed nodes at the top, actions on the left, output on the right.
+
+    Each operation runs in a worker thread, and only one can run at a time. A
+    thread must use :meth:`_from_thread` to change the screen.
+    """
 
     TITLE = "vpnb"
     CSS_PATH = "dashboard.tcss"
@@ -99,18 +100,18 @@ class Dashboard(App[None]):
         self.cwd = Path.cwd()
         self.workspace: WorkspaceContext | None = None
         self.environ: dict[str, str] = {}
-        self.records: dict[NodeTarget, NodeRecord] = {}
         self.busy = False
         self.trace_output = False
         self.last_result = ""
         self._refreshing = False
-        self._planned: DeployRequest | None = None
+        self._refresh_again = False
+        self._planned: DeployRequest | None = None  # The plan that waits for an approval.
 
     def compose(self) -> ComposeResult:
         yield Static(id="title", markup=False)
-        yield DataTable(id="nodes", cursor_type="row")
+        yield NodeTable(id="nodes")
         with Horizontal(id="body"):
-            yield OptionList(id="actions")
+            yield ActionList(id="actions")
             with Vertical(id="right"):
                 yield OutputPane(id="output")
                 with Horizontal(id="approval"):
@@ -120,12 +121,9 @@ class Dashboard(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.table = self.query_one("#nodes", DataTable)
-        self.table.border_title = "Nodes deployed to the cloud"
-        self.table.add_columns("Node", "Cloud", "Region", "Address", "Status", "Version")
-        self.actions = self.query_one("#actions", OptionList)
-        self.actions.border_title = "Actions"
-        self.output = self.query_one("#output", OutputPane)
+        self.table = self.query_one(NodeTable)
+        self.actions = self.query_one(ActionList)
+        self.output = self.query_one(OutputPane)
         self.approval = self.query_one("#approval")
         self.approval.display = False
         self._show_title()
@@ -137,9 +135,7 @@ class Dashboard(App[None]):
 
     def _open_project(self) -> None:
         """Ask before the first change to a directory that is not a project."""
-        has_files = any(
-            (self.cwd / name).is_file() for name in (CLOUD_CREDS_FILENAME, BUILD_VARS_FILENAME)
-        )
+        has_files = any((self.cwd / name).is_file() for name in CONTROL_FILENAMES)
         if find_working_dir(self.cwd) is None and not has_files:
             self.push_screen(
                 ConfirmDialog(
@@ -154,13 +150,14 @@ class Dashboard(App[None]):
             self._check_eula()
 
     def _check_eula(self, *, create_files: bool = False) -> None:
+        """Open the workspace after the user accepts the license."""
         self.workspace = set_working_dir(cwd=self.cwd)
         root = self.workspace.workspace_root
 
         def proceed() -> None:
             if create_files:
                 self._do_init()
-            elif not self._has_control_files():
+            elif not _has_control_files(self.workspace.working_dir):
                 self._offer_init()
             else:
                 self.refresh_nodes()
@@ -187,13 +184,6 @@ class Dashboard(App[None]):
                 answer,
             )
 
-    def _has_control_files(self) -> bool:
-        assert self.workspace is not None
-        return all(
-            (self.workspace.working_dir / name).is_file()
-            for name in (CLOUD_CREDS_FILENAME, BUILD_VARS_FILENAME)
-        )
-
     def _offer_init(self) -> None:
         self.push_screen(
             ConfirmDialog(
@@ -216,99 +206,67 @@ class Dashboard(App[None]):
     # --- Nodes ---
 
     def refresh_nodes(self) -> None:
-        if self.workspace is not None and not self._refreshing:
-            self._refreshing = True
-            self.table.border_subtitle = "reading the status..."
-            self._read_nodes(self.workspace)
+        """Read the nodes and their status in a thread."""
+        if self.workspace is None:
+            return
+        if self._refreshing:
+            # An operation can change a node after the thread reads its status.
+            self._refresh_again = True
+            return
+        self._refreshing = True
+        self.table.border_subtitle = "reading the status..."
+        self._read_nodes(self.workspace)
 
     @work(thread=True)
     def _read_nodes(self, workspace: WorkspaceContext) -> None:
         problem = ""
         with capture_output(lambda _: None):
             environ = load_soft_environ(workspace.working_dir)
-            found = nodes.nodes_without_status(workspace.workspace_root, environ)
-            self._from_thread(self._show_nodes, found, environ, "reading the status...")
             try:
+                found = nodes.nodes_without_status(workspace.workspace_root, environ)
+                self._from_thread(self._show_nodes, found, environ)
                 if found:
-                    found = nodes.nodes_with_status()
-            except VpnNodeBuilderError as exc:
-                problem = str(exc).splitlines()[0]
-                found = [replace(node, state="unknown") for node in found]
-        self._from_thread(self._nodes_ready, found, environ, problem)
+                    self._from_thread(self._show_nodes, nodes.nodes_with_status(), environ)
+                else:
+                    problem = "No nodes have been deployed"
+            except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
+                problem = error_text(exc).splitlines()[0]
+                self._from_thread(self._status_is_unknown)
+        self._from_thread(self._refresh_ended, problem)
 
     def _from_thread(self, callback: Callable[..., Any], *args: Any) -> None:
         if self.is_running:
             self.call_from_thread(callback, *args)
 
-    def _nodes_ready(
-        self, found: list[NodeRecord], environ: dict[str, str], problem: str
-    ) -> None:
-        self._refreshing = False
-        subtitle = "" if found else "No nodes have been deployed"
-        self._show_nodes(found, environ, problem or subtitle)
-
-    def _show_nodes(
-        self, found: list[NodeRecord], environ: dict[str, str], subtitle: str
-    ) -> None:
-        selected = self.selected_target()
+    def _show_nodes(self, found: list[NodeRecord], environ: dict[str, str]) -> None:
         self.environ = environ
-        self.records = {nodes.target_of(node): node for node in found}
-        self.table.clear()
-        for node in found:
-            state = Text(node.state, style=_STATE_STYLES.get(node.state, ""))
-            address = node.address or "-"
-            self.table.add_row(
-                node.node_type, node.cloud, node.region or "-", address, state, node.version or "-"
-            )
-        if selected in self.records:
-            self.table.move_cursor(row=list(self.records).index(selected))
-        self.table.border_subtitle = subtitle
+        self.table.show(found)
         self._show_title()
         self._show_actions()
 
-    def selected_target(self) -> NodeTarget | None:
-        targets = list(self.records)
-        row = self.table.cursor_row
-        return targets[row] if 0 <= row < len(targets) else None
+    def _status_is_unknown(self) -> None:
+        """Keep the last known nodes, but do not show an old status."""
+        self.table.show([replace(node, state="unknown") for node in self.table.records.values()])
+        self._show_actions()
+
+    def _refresh_ended(self, subtitle: str) -> None:
+        self._refreshing = False
+        self.table.border_subtitle = subtitle
+        if self._refresh_again:
+            self._refresh_again = False
+            self.refresh_nodes()
+
+    def _selected_node(self) -> NodeRecord | None:
+        target = self.table.selected
+        return self.table.records[target] if target else None
 
     @on(DataTable.RowHighlighted, "#nodes")
-    def _node_changed(self) -> None:
-        self._show_actions()
+    def _show_actions(self) -> None:
+        self.actions.show(self._selected_node())
 
     @on(DataTable.RowSelected, "#nodes")
     def _node_selected(self) -> None:
         self.actions.focus()
-
-    def _reason(self, action_id: str, node: NodeRecord) -> str | None:
-        masking = False
-        if action_id == "tunnel":
-            try:
-                output = json.loads(node.output_path.read_text(encoding="utf-8"))
-                masking = tunnel.has_masking(output)
-            except (OSError, ValueError):
-                masking = False
-        return unavailable_reason(_ACTIONS[action_id], node, masking=masking)
-
-    def _show_actions(self) -> None:
-        options: list[Option] = []
-        target = self.selected_target()
-        if target:
-            node = self.records[target]
-            options.append(Option(Text(target.label, style="bold"), disabled=True))
-            for action in node_actions(node):
-                reason = self._reason(action.id, node)
-                label = f"  {action.label}" + (f" ({reason})" if reason else "")
-                options.append(Option(label, id=action.id, disabled=bool(reason)))
-        options.append(Option(Text("Workspace", style="bold"), disabled=True))
-        for action in WORKSPACE_ACTIONS:
-            options.append(Option(f"  {action.label}", id=action.id))
-
-        index = self.actions.highlighted
-        old = self.actions.get_option_at_index(index).id if index is not None else None
-        self.actions.set_options(options)
-        ids = [option.id for option in options]
-        if old in ids and not options[ids.index(old)].disabled:
-            self.actions.highlighted = ids.index(old)
 
     # --- Actions ---
 
@@ -321,39 +279,43 @@ class Dashboard(App[None]):
         """Start the action, if the workspace and the node permit it."""
         if self.workspace is None:
             return
-        if action_id == "refresh":
-            self.refresh_nodes()
-            return
-        target = self.selected_target()
-        if _ACTIONS[action_id] in NODE_ACTIONS:
-            if target is None:
+        action = ACTIONS[action_id]
+        arguments: list[NodeTarget] = []
+        if action in NODE_ACTIONS:
+            node = self._selected_node()
+            if node is None:
                 self.notify("Select a node first.", severity="warning")
                 return
-            reason = self._reason(action_id, self.records[target])
+            reason = unavailable_reason(action, node)
             if reason:
                 self.notify(f"Not possible: {reason}.", severity="warning")
                 return
-        if action_id == "password":
-            assert target is not None
-            node = self.records[target]
-            self.push_screen(
-                MessageDialog(
-                    f"Administrator of {target.label}",
-                    f"User:     {node.root_user}\nPassword: {node.root_passwd}",
-                )
-            )
-            return
-        if self.busy:
+            arguments = [nodes.target_of(node)]
+        if action.exclusive and self.busy:
             self.notify("Wait until the operation is complete.", severity="warning")
-            return
-        if action_id not in {"init", "doctor"} and not self._has_control_files():
+        elif action.needs_files and not _has_control_files(self.workspace.working_dir):
             self._offer_init()
-            return
-        handler = getattr(self, f"_do_{action_id}")
-        if _ACTIONS[action_id] in NODE_ACTIONS:
-            handler(target)
         else:
-            handler()
+            getattr(self, f"_do_{action_id}")(*arguments)
+
+    def _command(
+        self, action_id: str, target: NodeTarget | None = None, options: Sequence[str] = ()
+    ) -> str:
+        """Return the direct command for an action, to show it in the output."""
+        command = ACTIONS[action_id].command
+        return command_line(command, target, options, debug=self.trace_output)
+
+    def _do_refresh(self) -> None:
+        self.refresh_nodes()
+
+    def _do_password(self, target: NodeTarget) -> None:
+        node = self.table.records[target]
+        self.push_screen(
+            MessageDialog(
+                f"Administrator of {target.label}",
+                f"User:     {node.root_user}\nPassword: {node.root_passwd}",
+            )
+        )
 
     def _do_plan(self, target: NodeTarget) -> None:
         self._deploy(DeployRequest(target, show=True))
@@ -397,7 +359,7 @@ class Dashboard(App[None]):
             clouds=usable,
             clouds_with_regions=clouds_with_regions(self.environ),
             clouds_without_credentials=[c for c in REQUIRED_CREDENTIALS if c not in configured],
-            existing=frozenset(self.records),
+            existing=frozenset(self.table.records),
             regions_of=regions.regions_of,
         )
         self.push_screen(
@@ -430,11 +392,11 @@ class Dashboard(App[None]):
         )
 
     def _deploy(self, request: DeployRequest) -> None:
-        def planned() -> None:
+        def planned(_: object) -> None:
             # The plan already did -c and -i. The deploy must not do them again.
             self._planned = replace(request, show=False, clean=False, init=False)
             self.query_one("#approval-text", Label).update(
-                f"Deploy this plan to {request.target.label}?"
+                f"Deploy these changes to {request.target.label}?"
             )
             self.approval.display = True
 
@@ -448,9 +410,9 @@ class Dashboard(App[None]):
 
     @on(Button.Pressed, "#approve")
     def _approve_plan(self) -> None:
+        """Deploy the plan. The approval stays open until the deploy starts."""
         request = self._planned
         if request and not self.busy:
-            self._close_approval()
             self._confirm_deploy(request)
 
     @on(Button.Pressed, "#reject")
@@ -464,10 +426,9 @@ class Dashboard(App[None]):
             if values is None:
                 return
             user, password = values
-            options = ["-u", user, "-p", "<password>"]
             self._run(
                 f"download {target.label}",
-                command_line("download-vpn-config", target, options, debug=self.trace_output),
+                self._command("download", target, ["-u", user, "-p", "<password>"]),
                 lambda: vpn_config.download_vpn_config(target, user=user, password=password),
             )
 
@@ -476,7 +437,7 @@ class Dashboard(App[None]):
     def _do_ssh(self, target: NodeTarget) -> None:
         self._run_in_terminal(
             f"SSH {target.label}",
-            command_line("ssh-node", target, debug=self.trace_output),
+            self._command("ssh", target),
             lambda: nodes.ssh_command(target),
             "Use 'exit' to go back to the dashboard.",
         )
@@ -487,33 +448,28 @@ class Dashboard(App[None]):
                 return
             self._run_in_terminal(
                 f"tunnel {target.label}",
-                command_line(
-                    "start-tunnel", target, ["-t", tunnel_type], debug=self.trace_output
-                ),
+                self._command("tunnel", target, ["-t", tunnel_type]),
                 lambda: tunnel.prepare_tunnel(target, tunnel_type),
                 "Press Ctrl-C to stop the tunnel and go back to the dashboard.",
             )
 
-        types = sorted(tunnel.TUNNEL_TYPES, key=lambda name: name != "udp_over_tcp")
-        self.push_screen(ChoiceDialog("Tunnel type", types, yes="Start"), closed)
+        self.push_screen(ChoiceDialog("Tunnel type", TUNNEL_TYPES, yes="Start"), closed)
 
     def _do_stop(self, target: NodeTarget) -> None:
-        self._run_simple("stop", "stop-node", target, lambda: nodes.stop(target))
+        self._run_simple("stop", target, nodes.stop)
 
     def _do_start(self, target: NodeTarget) -> None:
-        self._run_simple("start", "start-node", target, lambda: nodes.start(target))
+        self._run_simple("start", target, nodes.start)
 
     def _do_reinit(self, target: NodeTarget) -> None:
-        self._run_simple("initialize", "reinit-node", target, lambda: destroy.reinit(target))
+        self._run_simple("reinit", target, destroy.reinit)
 
     def _do_destroy(self, target: NodeTarget) -> None:
         self._confirm_typed(
             f"This destroys {target.label} and its data.",
             target,
             "Destroy",
-            lambda: self._run_simple(
-                "destroy", "destroy-node", target, lambda: destroy.destroy(target)
-            ),
+            lambda: self._run_simple("destroy", target, destroy.destroy),
         )
 
     def _do_regions(self) -> None:
@@ -539,41 +495,38 @@ class Dashboard(App[None]):
         self._run("create configuration files", command_line("init"), init.init)
 
     def _do_destroy_all(self) -> None:
+        command = self._command("destroy_all")
+
         def confirm(plan: destroy.DestroyAllPlan) -> None:
             if not plan.nodes:
                 self.notify("There are no nodes to destroy.")
                 return
-            self.push_screen(
-                ConfirmDialog(
-                    "The following will be destroyed:\n\n" + destroy.describe_destroy_all(plan),
-                    yes="Destroy all",
-                    expected=plan.base_name,
-                ),
-                lambda yes: self._run(
-                    "destroy all",
-                    command_line("destroy-all", debug=self.trace_output),
-                    lambda: destroy.destroy_all(plan),
-                )
-                if yes
-                else None,
+            dialog = ConfirmDialog(
+                f"The following will be destroyed:\n\n{destroy.describe_destroy_all(plan)}",
+                yes="Destroy all",
+                expected=plan.base_name,
             )
+            self.push_screen(dialog, lambda yes: destroy_all(plan) if yes else None)
 
-        command = command_line("destroy-all", debug=self.trace_output)
+        def destroy_all(plan: destroy.DestroyAllPlan) -> None:
+            self._run("destroy all", command, lambda: destroy.destroy_all(plan))
+
         self._run("find all nodes", command, destroy.plan_destroy_all, done=confirm)
 
     # --- Operations ---
 
     def _log_path(self, target: NodeTarget, name: str) -> Path:
         assert self.workspace is not None
-        return self.workspace.workspace_root.joinpath(*target.label.split("/"), name)
+        return self.workspace.workspace_root / target.label / name
 
     def _run_simple(
-        self, title: str, command: str, target: NodeTarget, operation: Callable[[], None]
+        self, action_id: str, target: NodeTarget, operation: Callable[[NodeTarget], None]
     ) -> None:
+        """Run an operation that needs only the node."""
         self._run(
-            f"{title} {target.label}",
-            command_line(command, target, debug=self.trace_output),
-            operation,
+            f"{action_id} {target.label}",
+            self._command(action_id, target),
+            lambda: operation(target),
             log=self._log_path(target, "apply.log"),
         )
 
@@ -584,11 +537,12 @@ class Dashboard(App[None]):
         operation: Callable[[], Any],
         *,
         log: Path | None = None,
-        done: Callable[..., None] | None = None,
+        done: Callable[[Any], None] | None = None,
     ) -> None:
         """Run ``operation`` in a thread and show its output.
 
-        ``done`` runs after success. It gets the result, if there is one.
+        ``log`` is the file that the operation can write. ``done`` gets the
+        result of the operation after success.
         """
         self.busy = True
         self._planned = None
@@ -604,7 +558,7 @@ class Dashboard(App[None]):
         title: str,
         operation: Callable[[], Any],
         log: Path | None,
-        done: Callable[..., None] | None,
+        done: Callable[[Any], None] | None,
     ) -> None:
         started = time.time()
         result: Any = None
@@ -613,17 +567,14 @@ class Dashboard(App[None]):
         with capture_output(lambda content: self._from_thread(self.output.add, content)):
             try:
                 result = operation()
-            except VpnNodeBuilderError as exc:
-                error = str(exc)
             except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
-                error = f"{type(exc).__name__}: {exc}"
+                error = error_text(exc)
             finally:
                 set_debug(False)
-        try:
-            new_log = log if log and log.stat().st_mtime >= started - 1 else None
-        except OSError:
-            new_log = None
-        self._from_thread(self._finished, title, result, error, new_log, done)
+        # An operation does not always write its log. Do not show an old one.
+        if log and not (log.is_file() and log.stat().st_mtime >= started - 1):
+            log = None
+        self._from_thread(self._finished, title, result, error, log, done)
 
     def _finished(
         self,
@@ -631,23 +582,26 @@ class Dashboard(App[None]):
         result: Any,
         error: str,
         log: Path | None,
-        done: Callable[..., None] | None,
+        done: Callable[[Any], None] | None,
     ) -> None:
         self.busy = False
+        self._show_result(title, error)
+        if log:
+            assert self.workspace is not None
+            path = log.relative_to(self.workspace.working_dir)
+            self.output.add(Text(f"\nFull log: {path}", style="dim"))
+            self.last_result += f" (log: {path})"
+        if done and not error:
+            done(result)
+        self.refresh_nodes()
+
+    def _show_result(self, title: str, error: str = "") -> None:
         if error:
             self.output.add(Text(f"\nERROR! {error}", style="red"))
             self.notify("The operation failed. Read the output.", severity="error")
         state = "failed" if error else "complete"
         self.output.status = f"{title}: {state}"
         self.last_result = f"vpnb {title}: {state}"
-        if log:
-            assert self.workspace is not None
-            path = log.relative_to(self.workspace.working_dir)
-            self.output.add(Text(f"\nFull log: {path}", style="dim"))
-            self.last_result += f" (log: {path})"
-        self.refresh_nodes()
-        if done and not error:
-            done() if result is None else done(result)
 
     def _run_in_terminal(
         self, title: str, command: str, prepare: Callable[[], list[str]], hint: str
@@ -655,11 +609,14 @@ class Dashboard(App[None]):
         """Give the terminal to the command that ``prepare`` returns."""
 
         def ready(args: list[str]) -> None:
-            with self.suspend(), _ignore_interrupt():
-                print(f"\n{title}. {hint}\n", flush=True)
-                code = subprocess.run(args, check=False).returncode
-            self.output.add(Text(f"{title}: ended (code {code})"))
-            self.refresh_nodes()
+            try:
+                with self.suspend(), _ignore_interrupt():
+                    print(f"\n{title}. {hint}\n", flush=True)
+                    code = run_interactive(args)
+            except VpnNodeBuilderError as exc:
+                self._show_result(title, str(exc))
+            else:
+                self.output.add(Text(f"{title}: ended (code {code})"))
 
         self._run(title, command, prepare, done=ready)
 

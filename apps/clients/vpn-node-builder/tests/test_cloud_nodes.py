@@ -41,7 +41,7 @@ def test_parse_node_from_output(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    record = parse_node_from_output(output, workspace_root=tmp_path)
+    record = parse_node_from_output(output)
     assert record.node_type == "sandbox"
     assert record.cloud == "aws"
     assert record.region == "us-east-1"
@@ -65,7 +65,7 @@ def test_parse_node_version_without_prefix(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    record = parse_node_from_output(output, workspace_root=tmp_path)
+    record = parse_node_from_output(output)
     assert record.version == "0.2.0-dev1"
 
 
@@ -84,7 +84,7 @@ def test_parse_vagrant_vbox_without_region(tmp_path: Path) -> None:
         ),
         encoding="utf-8",
     )
-    record = parse_node_from_output(output, workspace_root=tmp_path)
+    record = parse_node_from_output(output)
     assert record.cloud == CLOUD_VAGRANT_VBOX
     assert record.region == ""
     assert record.address.endswith("[private]")

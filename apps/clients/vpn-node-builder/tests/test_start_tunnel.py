@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from vpn_node_builder.operations.tunnel import TUNNEL_TYPES, has_masking
+from vpn_node_builder.core.node_output import has_masking
+from vpn_node_builder.core.vpn_type import TUNNEL_TYPES
 
 
 def test_masking_true_and_yes_accepted() -> None:

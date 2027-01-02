@@ -11,7 +11,9 @@ from rich.text import Text
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.output import capture_output, emit, emit_line
 from vpn_node_builder.core.process import CommandResult, run_cmd
-from vpn_node_builder.operations import nodes
+from vpn_node_builder.operations import deploy as deploy_operation
+from vpn_node_builder.operations import deployment, nodes, tunnel
+from vpn_node_builder.operations.context import load_input_vars
 from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.operations.target import NodeTarget, command_line
 from vpn_node_builder.terraform import lifecycle
@@ -65,15 +67,15 @@ def deployed_node(tmp_path: Path, monkeypatch):
     (run_dir / "output.json").write_text(
         json.dumps({"cb_managed_instances": {"value": [instance]}})
     )
-    node = SimpleNamespace(state="running", calls=[])
+    node = SimpleNamespace(state="running", calls=[], run_dir=run_dir)
     ctx = SimpleNamespace(
         workspace=SimpleNamespace(workspace_root=tmp_path), environ={}, session=None
     )
-    monkeypatch.setattr(nodes, "prepare_command_context", lambda: ctx)
-    monkeypatch.setattr(nodes, "resolve_deployment", lambda *a, **k: (None, run_dir))
-    monkeypatch.setattr(nodes, "get_node_state", lambda *a, **k: node.state)
-    monkeypatch.setattr(nodes, "stop_node", lambda *a, **k: node.calls.append(("stop", *a)))
-    monkeypatch.setattr(nodes, "start_node", lambda *a, **k: node.calls.append(("start", *a)))
+    monkeypatch.setattr(deployment, "prepare_command_context", lambda: ctx)
+    monkeypatch.setattr(deployment, "resolve_deployment", lambda *a, **k: (None, run_dir))
+    monkeypatch.setattr(deployment, "get_node_state", lambda *a, **k: node.state)
+    monkeypatch.setattr(deployment, "stop_node", lambda *a, **k: node.calls.append(("stop", *a)))
+    monkeypatch.setattr(deployment, "start_node", lambda *a, **k: node.calls.append(("start", *a)))
     monkeypatch.setattr(nodes, "deploy", lambda request: node.calls.append(request))
     return node
 
@@ -99,3 +101,64 @@ def test_stop_start_and_ssh(deployed_node) -> None:
         ("start", "aws", "us-east-1", "i-1"),
         DeployRequest(TARGET),
     ]
+
+
+def test_messages_show_a_private_address(deployed_node, capsys) -> None:
+    """Rich must not read "[private]" as a style."""
+    instance = {"id": "i-1", "private_ip": "10.0.0.5"}
+    (deployed_node.run_dir / "output.json").write_text(
+        json.dumps({"cb_managed_instances": {"value": [instance]}})
+    )
+    nodes.stop(TARGET)
+    assert 'Stopping "10.0.0.5[private]"' in capsys.readouterr().out
+
+
+def test_tunnel_starts_a_node_that_is_off(deployed_node, monkeypatch) -> None:
+    def prepare(tunnel_type: str | None = "udp_over_tcp") -> list[str]:
+        return tunnel.prepare_tunnel(TARGET, tunnel_type)
+
+    with pytest.raises(VpnNodeBuilderError, match="Please provide a tunnel type"):
+        prepare(None)
+    with pytest.raises(VpnNodeBuilderError, match="masking"):
+        prepare()
+    output = {
+        "cb_managed_instances": {"value": [{"id": "i-1"}]},
+        "cb_vpn_masking_available": {"value": "yes"},
+    }
+    (deployed_node.run_dir / "output.json").write_text(json.dumps(output))
+    with pytest.raises(VpnNodeBuilderError, match="has not been retrieved"):
+        prepare()
+    script = deployed_node.run_dir / "client_tunnel"
+    script.touch()
+    assert prepare() == [str(script), "udp_over_tcp"]
+    assert deployed_node.calls == []
+
+    deployed_node.state = "stopped"
+    monkeypatch.setattr(tunnel, "START_CHECKS", 2)
+    monkeypatch.setattr(tunnel.time, "sleep", lambda _: None)
+    with pytest.raises(VpnNodeBuilderError, match='state of node is "stopped"'):
+        prepare()
+    assert deployed_node.calls == [("start", "aws", "us-east-1", "i-1")]
+
+
+def test_inputs_from_a_different_node(tmp_path: Path, capsys) -> None:
+    value = "it's [/bold] $HOME"
+    source = tmp_path / "run" / "sandbox" / "aws" / "us-east-1"
+    source.mkdir(parents=True)
+    (source / "output.json").write_text(json.dumps({"text": {"value": value}}))
+    run_dir = tmp_path / "new"
+    run_dir.mkdir()
+    recipe = SimpleNamespace(
+        input_node="sandbox",
+        input_node_cloud="aws",
+        workspace=SimpleNamespace(workspace_root=tmp_path / "run"),
+    )
+    target = NodeTarget("sandbox:book:recipe", "aws", "us-east-1")
+    node = deployment.Deployment(target, recipe, run_dir, {}, None)
+    deploy_operation._load_inputs(node, show_values=True)
+    assert node.environ["TF_VAR_text"] == value
+    assert value in capsys.readouterr().out
+    # destroy-node reads the same values from the file.
+    environ: dict[str, str] = {}
+    load_input_vars(run_dir, environ)
+    assert environ["TF_VAR_text"] == value

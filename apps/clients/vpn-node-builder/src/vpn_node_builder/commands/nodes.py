@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import subprocess
+import os
 import sys
 
 import typer
 
 from vpn_node_builder.commands._common import CLOUD, DEBUG, NODE_TYPE, REGION, run_operation
 from vpn_node_builder.core.output import emit
+from vpn_node_builder.core.process import run_interactive
+from vpn_node_builder.core.vpn_type import TUNNEL_TYPES
 from vpn_node_builder.operations import nodes
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.operations.tunnel import prepare_tunnel
@@ -18,10 +20,11 @@ from vpn_node_builder.ui import print_nodes_table
 
 def has_terminal() -> bool:
     """True when a person can use the dashboard."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    return sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
 
 
 def open_dashboard() -> None:
+    """Show the dashboard until the user quits."""
     # Textual is necessary only here. Without this, each command starts slower.
     from vpn_node_builder.dashboard import run_dashboard
 
@@ -74,7 +77,7 @@ def ssh_node(
     """Connect to a node with SSH."""
     with run_operation(debug=debug):
         command = nodes.ssh_command(NodeTarget(node_type, cloud, region))
-        raise typer.Exit(code=subprocess.run(command, check=False).returncode)
+        raise typer.Exit(code=run_interactive(command))
 
 
 def download_vpn_config(
@@ -108,10 +111,7 @@ def start_tunnel(
         None,
         "-t",
         "--type",
-        help=(
-            "Tunnel type: udp_over_tcp | udp_over_icmp | udp_over_udp | "
-            "udp_over_udp_with_fec | tcp_over_udp_with_fec"
-        ),
+        help=f"Tunnel type: {' | '.join(TUNNEL_TYPES)}",
     ),
     debug: bool = DEBUG,
 ) -> None:
@@ -121,4 +121,4 @@ def start_tunnel(
     """
     with run_operation(debug=debug):
         command = prepare_tunnel(NodeTarget(node_type, cloud, region), tunnel_type)
-        subprocess.run(command, check=False)
+        run_interactive(command)

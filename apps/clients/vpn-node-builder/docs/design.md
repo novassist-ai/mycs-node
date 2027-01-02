@@ -38,8 +38,20 @@ The operations do not ask questions and do not use `print`. They use `core/outpu
 which writes to the terminal or to the output pane of the dashboard. A `print` in an
 operation would damage the full-screen display.
 
-If you add a command or an option, also add it to `dashboard/actions.py`. A test makes
-sure that the dashboard has all commands and options.
+`operations/deployment.py` gives an operation all data about one node: its recipe, its
+directory, its variables and its cloud session. Start a new operation with
+`open_deployment`. To read `output.json`, use `core/node_output.py`.
+
+The dashboard runs each operation in a thread, and only one can run at a time. A different
+thread reads the node status. Only the main thread can change the screen.
+
+To add a command or an option:
+
+1. Write the operation in `operations`.
+2. Add the arguments in `commands`, and the usage text in `core/usage.py`.
+3. Add an action in `dashboard/actions.py`, and the method `_do_<id>` in `dashboard/app.py`.
+
+A test makes sure that the dashboard has all commands and options.
 
 ## Recipes and modules are one release
 

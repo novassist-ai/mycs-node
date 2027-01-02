@@ -127,7 +127,9 @@ vpnb
 The dashboard shows:
 
 - **Nodes**, at the top. The table shows the status of each node in the cloud. If the cloud
-  does not answer, the status is `unknown`. `running` tells only that the VM is on.
+  does not answer, the status is `unknown`. `running` tells only that the VM is on. The table
+  does not show a node whose first deployment failed. To try again, deploy it again with the
+  same region. To remove its resources, use `destroy-node` with that region.
 - **Actions**, on the left. The first group is for the node that you selected. The second
   group is for the workspace. An action that is not possible now is gray.
 - **Output**, on the right. It shows the output of Terraform while it runs.
@@ -153,7 +155,8 @@ The dashboard shows the direct command for each operation. You can copy this com
 a script.
 
 After a plan, a line below the output asks if you want to deploy it. You can read the plan
-before you answer. To rebuild or destroy a node, you must type the name of its region. To
+before you answer. The deploy calculates the changes again. Thus, if the cloud changed after
+the plan, the deploy can do other changes. To rebuild or destroy a node, you must type the name of its region. To
 destroy all nodes, you must type the workspace name.
 
 Only one operation can run at a time. You cannot close the dashboard during an operation,

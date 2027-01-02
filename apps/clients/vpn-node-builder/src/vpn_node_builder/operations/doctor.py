@@ -7,7 +7,11 @@ from pathlib import Path
 
 from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.core.bastion import BASTION_IMAGE_ENV, current_bastion_image_name
-from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, configured_clouds
+from vpn_node_builder.core.credentials import (
+    REQUIRED_CREDENTIALS,
+    configured_clouds,
+    missing_credentials,
+)
 from vpn_node_builder.core.environment import (
     BUILD_VARS_FILENAME,
     CLOUD_CREDS_FILENAME,
@@ -31,6 +35,7 @@ from vpn_node_builder.core.workspace import (
     set_working_dir,
 )
 from vpn_node_builder.operations.context import load_soft_environ
+from vpn_node_builder.operations.target import path_label
 from vpn_node_builder.terraform.backend import (
     CLOUD_BACKEND,
     azure_container_name,
@@ -48,11 +53,11 @@ def _section(title: str) -> None:
 
 def _item(label: str, value: object, *, width: int = _LABEL_WIDTH) -> None:
     """Print an aligned ``- label: value`` line under a section."""
-    emit(f"    - {f'{label}:':<{width}} {value}", soft_wrap=True)
+    emit(f"    - {f'{label}:':<{width}} {value}", markup=False, soft_wrap=True)
 
 
 def _bullet(text: str) -> None:
-    emit(f"    - {text}", soft_wrap=True)
+    emit(f"    - {text}", markup=False, soft_wrap=True)
 
 
 def doctor() -> None:
@@ -210,22 +215,16 @@ def doctor() -> None:
     _section("vpn vpc names (derived)")
     if configs:
         for node_type, cloud, region in configs:
-            location = f"{node_type}/{cloud}" + (f"/{region}" if region else "")
-            _item(location, deployment_name(folder, cloud, region))
+            _item(path_label(node_type, cloud, region), deployment_name(folder, cloud, region))
     else:
         _bullet("(no deployments found under .workspace/run)")
 
     # --- credentials / tools ---
     configured = configured_clouds(environ)
     _section("cloud credentials")
-    for cloud, required in REQUIRED_CREDENTIALS.items():
-        if cloud in configured:
-            _item(cloud, "configured")
-        else:
-            missing = [
-                name for name in required if not (environ.get(name) or "").strip()
-            ]
-            _item(cloud, f"incomplete (missing {', '.join(missing)})")
+    for cloud in REQUIRED_CREDENTIALS:
+        missing = missing_credentials(cloud, environ)
+        _item(cloud, f"incomplete (missing {', '.join(missing)})" if missing else "configured")
 
     _section("tools")
     for status in check_tools(path_env=environ.get("PATH") or os.environ.get("PATH")):
@@ -274,11 +273,7 @@ def doctor() -> None:
     # --- hints ---
     if hints:
         _section("hints")
-        seen: set[str] = set()
-        for hint in hints:
-            if hint in seen:
-                continue
-            seen.add(hint)
+        for hint in dict.fromkeys(hints):
             _bullet(hint)
 
     emit("OK")

@@ -20,3 +20,8 @@ class VpnNodeBuilderError(Exception):
         super().__init__(message)
         self.usage = usage
         self.soft = soft
+
+
+def error_text(exc: Exception) -> str:
+    """Return the message. An error that vpnb did not expect also shows its type."""
+    return str(exc) if isinstance(exc, VpnNodeBuilderError) else f"{type(exc).__name__}: {exc}"

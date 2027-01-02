@@ -10,6 +10,15 @@ VPN_TYPE_VAR = "TF_VAR_vpn_type"
 SUPPORTED_VPN_TYPES = ("ipsec", "ovpn")
 DEFAULT_VPN_TYPE = "ipsec"
 
+# The protocols of the script that hides VPN traffic. The most usual one is first.
+TUNNEL_TYPES = (
+    "udp_over_tcp",
+    "udp_over_icmp",
+    "udp_over_udp",
+    "udp_over_udp_with_fec",
+    "tcp_over_udp_with_fec",
+)
+
 _WIREGUARD_NAMES = {"wg", "wireguard"}
 
 

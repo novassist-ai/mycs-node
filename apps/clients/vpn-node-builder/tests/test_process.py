@@ -112,3 +112,34 @@ def test_run_cmd_tee_error_contains_only_filtered_lines(tmp_path, capsys) -> Non
     assert "SECRET" not in str(error.value)
     assert "SECRET" not in capsys.readouterr().out
     assert "SECRET" in log_path.read_text(encoding="utf-8")
+
+
+def test_error_and_trace_hide_the_password(capsys) -> None:
+    from vpn_node_builder.core.errors import VpnNodeBuilderError
+    from vpn_node_builder.core.process import run_cmd
+
+    set_debug(True)
+    try:
+        with pytest.raises(VpnNodeBuilderError) as error:
+            run_cmd(["false", "--username", "id", "--password", "s3cret"])
+    finally:
+        set_debug(False)
+    shown = str(error.value) + capsys.readouterr().err
+    assert "--username id --password ***" in shown
+    assert "s3cret" not in shown
+
+
+def test_long_error_keeps_the_end() -> None:
+    """Terraform writes the cause of a failure last."""
+    detail = "\n".join(["Refreshing state..."] * 200 + ["Error: the quota is exceeded"])
+    message = friendly_command_error(["terraform", "apply"], returncode=1, detail=detail)
+    assert message.endswith("Error: the quota is exceeded")
+    assert len(message) < 1500
+
+
+def test_interactive_command_that_does_not_exist() -> None:
+    from vpn_node_builder.core.errors import VpnNodeBuilderError
+    from vpn_node_builder.core.process import run_interactive
+
+    with pytest.raises(VpnNodeBuilderError, match="Could not run no-such-tool"):
+        run_interactive(["no-such-tool"])

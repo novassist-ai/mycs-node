@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import http.client
-import json
 import platform
 import shutil
 import ssl
@@ -12,19 +11,22 @@ import time
 import urllib.error
 import urllib.request
 from base64 import b64encode
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from rich.markup import escape
 
 from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.node_output import (
+    first_instance,
+    has_masking,
+    output_text,
+    read_node_output,
+)
 from vpn_node_builder.core.output import emit, is_captured
-from vpn_node_builder.core.workspace import (
-    deployment_folder,
-)
-from vpn_node_builder.core.workspace import deployment_name as derive_deployment_name
-from vpn_node_builder.operations.context import (
-    prepare_command_context,
-    require_run_dir,
-    resolve_deployment,
-)
+from vpn_node_builder.core.workspace import deployment_name
+from vpn_node_builder.operations.deployment import open_deployment
 from vpn_node_builder.operations.target import NodeTarget
 
 # Maximum time to wait for the node, for all files of one command.
@@ -91,29 +93,38 @@ def _download(
     dest.write_bytes(content)
 
 
+@dataclass(frozen=True)
+class _NodeFiles:
+    """The files of one VPN user on the web server of the node."""
+
+    url: str
+    user: str
+    password: str
+    skip_ssl: bool
+    deadline: float
+
+    def download(self, name: str, directory: Path) -> Path:
+        dest = directory / name
+        _download(
+            f"{self.url}/{name}",
+            dest,
+            user=self.user,
+            password=self.password,
+            skip_ssl=self.skip_ssl,
+            deadline=self.deadline,
+        )
+        return dest
+
+
 def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None:
     """Download the client files of one VPN user."""
-    # Resolve NODE_TYPE/CLOUD first (bash lists options before -u/-p checks).
-    ctx = prepare_command_context()
-    validated, run_dir = resolve_deployment(
-        ctx,
-        node_type=target.node_type,
-        cloud=target.cloud,
-        region=target.region,
-        command="download_vpn_config",
-    )
+    deployment = open_deployment(target, "download_vpn_config")
     if not user or not password:
-        raise VpnNodeBuilderError(
-            "The user name and password of the VPN user cannot be empty."
-        )
-    require_run_dir(run_dir)
-    output_path = run_dir / "output.json"
-    if not output_path.is_file():
-        raise VpnNodeBuilderError("output.json not found for this deployment.")
-
-    data = json.loads(output_path.read_text(encoding="utf-8"))
-    vpn_type = str((data.get("cb_vpn_type") or {}).get("value") or "")
-    if not vpn_type or vpn_type == "null":
+        raise VpnNodeBuilderError("The user name and password of the VPN user cannot be empty.")
+    deployment.require_run_dir()
+    output = read_node_output(deployment.output_path)
+    vpn_type = output_text(output, "cb_vpn_type")
+    if not vpn_type:
         raise VpnNodeBuilderError("Node does not provide a VPN service.")
     if vpn_type == "wireguard":
         emit(
@@ -121,137 +132,87 @@ def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None
             "can be configured only via the MyCS node service API.[/yellow]"
         )
         return
+    if vpn_type not in {"openvpn", "ipsec"}:
+        raise VpnNodeBuilderError(f"Unknown VPN type '{vpn_type}'.")
 
-    node_name = str((data.get("cb_vpc_name") or {}).get("value") or "node")
-    masking = str((data.get("cb_vpn_masking_available") or {}).get("value") or "")
-    first = (data.get("cb_managed_instances", {}).get("value") or [{}])[0]
-    bastion_fqdn = str(first.get("fqdn") or "")
-    bastion_port = str(first.get("api_port") or "443")
-    dns_configured = str((data.get("cb_dns_configured") or {}).get("value") or "")
-    if dns_configured == "true":
-        host = bastion_fqdn
-    else:
-        host = str(first.get("public_ip") or "")
-    if bastion_port and bastion_port not in {"443", "null", ""}:
-        host = f"{host}:{bastion_port}"
-
-    skip_ssl = (
-        not ctx.environ.get("TF_VAR_certify_bastion")
-        or ctx.environ.get("TF_VAR_certify_bastion") == "false"
+    files = _NodeFiles(
+        url=f"https://{_web_host(output)}/static/~{user}",
+        user=user,
+        password=password,
+        # A node that is not certified has a self-signed certificate.
+        skip_ssl=deployment.environ.get("TF_VAR_certify_bastion") in {None, "", "false"},
+        deadline=time.monotonic() + DOWNLOAD_WAIT_SECONDS,
     )
-    emit(
-        f'\n[green]Downloading VPN configs from '
-        f'"https://{host}/static/~{user}/"...[/green]'
-    )
-
-    deadline = time.monotonic() + DOWNLOAD_WAIT_SECONDS
+    emit(f'\n[green]Downloading VPN configs from "{escape(files.url)}/"...[/green]')
 
     # Only an OpenVPN node makes the client_tunnel script.
-    if vpn_type == "openvpn" and masking.lower() in {"yes", "true"}:
-        tunnel = run_dir / "client_tunnel"
-        _download(
-            f"https://{host}/static/~{user}/client_tunnel",
-            tunnel,
-            user=user,
-            password=password,
-            skip_ssl=skip_ssl,
-            deadline=deadline,
-        )
-        tunnel.chmod(0o755)
+    if vpn_type == "openvpn" and has_masking(output):
+        files.download("client_tunnel", deployment.run_dir).chmod(0o755)
 
-    # configs live next to the project working dir
-    configs_dir = validated.workspace.working_dir / "configs" / node_name
+    node_name = output_text(output, "cb_vpc_name") or "node"
+    configs_dir = deployment.recipe.workspace.working_dir / "configs" / node_name
     configs_dir.mkdir(parents=True, exist_ok=True)
-    deployment_name = derive_deployment_name(
-        deployment_folder(validated.workspace, ctx.environ), target.cloud, target.region
-    )
-    os_type = platform.system()
+    config_name = deployment_name(deployment.workspace_name, target.cloud, target.region)
+    config_name += ".ovpn" if vpn_type == "openvpn" else ".mobileconfig"
 
+    os_type = platform.system()
     if os_type == "Darwin":
-        if vpn_type == "openvpn":
-            file_name = f"{deployment_name}.ovpn"
-        elif vpn_type == "ipsec":
-            file_name = f"{deployment_name}.mobileconfig"
-        else:
-            raise VpnNodeBuilderError(f"Unknown VPN type '{vpn_type}'.")
-        dest = configs_dir / file_name
-        _download(
-            f"https://{host}/static/~{user}/{file_name}",
-            dest,
-            user=user,
-            password=password,
-            skip_ssl=skip_ssl,
-            deadline=deadline,
-        )
-        subprocess.run(["open", str(dest)], check=False)
+        # macOS opens the file in the correct application.
+        config = files.download(config_name, configs_dir)
+        subprocess.run(["open", str(config)], check=False)
     elif os_type == "Linux":
         if vpn_type == "openvpn":
-            zipped = configs_dir / "openvpn-config.tunnelblick.zip"
-            _download(
-                f"https://{host}/static/~{user}/openvpn-config.tunnelblick.zip",
-                zipped,
-                user=user,
-                password=password,
-                skip_ssl=skip_ssl,
-                deadline=deadline,
-            )
-            for tblk in configs_dir.glob("*.tblk"):
-                if tblk.is_dir():
-                    shutil.rmtree(tblk)
-            subprocess.run(
-                ["unzip", "-q", "-o", str(zipped), "-d", str(configs_dir)],
-                check=False,
-                capture_output=is_captured(),
-            )
-            zipped.unlink(missing_ok=True)
-            ovpn = configs_dir / f"{deployment_name}.ovpn"
-            _download(
-                f"https://{host}/static/~{user}/{deployment_name}.ovpn",
-                ovpn,
-                user=user,
-                password=password,
-                skip_ssl=skip_ssl,
-                deadline=deadline,
-            )
-        elif vpn_type == "ipsec":
-            mobile = configs_dir / f"{deployment_name}.mobileconfig"
-            _download(
-                f"https://{host}/static/~{user}/{deployment_name}.mobileconfig",
-                mobile,
-                user=user,
-                password=password,
-                skip_ssl=skip_ssl,
-                deadline=deadline,
-            )
-            p12 = configs_dir / f"{user}.p12"
-            _download(
-                f"https://{host}/static/~{user}/{user}.p12",
-                p12,
-                user=user,
-                password=password,
-                skip_ssl=skip_ssl,
-                deadline=deadline,
-            )
-        else:
-            raise VpnNodeBuilderError(f"Unknown VPN type '{vpn_type}'.")
-        emit(
-            f'\n[green]VPN client config files downloaded to '
-            f'"configs/{node_name}/":[/green]\n'
-        )
-        for path in sorted(configs_dir.iterdir()):
-            emit(f'- "{path.name}"')
-        if vpn_type == "openvpn":
-            emit("\nImport it to your OpenVPN or Tunnelblick client and login using:\n")
-            emit(f"  user: {user}", markup=False)
-            # The dashboard keeps its output on the screen. Do not show the password there.
-            emit(f"  password: {'(hidden)' if is_captured() else password}\n", markup=False)
-        else:
-            emit(
-                f'\nImport the "{user}.p12" / mobileconfig profile as appropriate '
-                "for your client.\n"
-            )
+            _download_tunnelblick(files, configs_dir)
+        files.download(config_name, configs_dir)
+        if vpn_type == "ipsec":
+            files.download(f"{user}.p12", configs_dir)
+        _show_files(files, configs_dir, vpn_type)
     else:
         raise VpnNodeBuilderError(
             "Unable to determine OS type for VPN download. "
-            f"Download manually from https://{host}/static/~{user}"
+            f"Download manually from {files.url}"
+        )
+
+
+def _web_host(output: dict[str, Any]) -> str:
+    """Return the host and the port of the web server of the node."""
+    instance = first_instance(output)
+    uses_dns = output_text(output, "cb_dns_configured") == "true"
+    host = str(instance.get("fqdn" if uses_dns else "public_ip") or "")
+    port = str(instance.get("api_port") or "443")
+    return host if port in {"443", "null"} else f"{host}:{port}"
+
+
+def _download_tunnelblick(files: _NodeFiles, configs_dir: Path) -> None:
+    """Replace the Tunnelblick configuration, which is a directory in a zip file."""
+    zipped = files.download("openvpn-config.tunnelblick.zip", configs_dir)
+    for old in configs_dir.glob("*.tblk"):
+        if old.is_dir():
+            shutil.rmtree(old)
+    subprocess.run(
+        ["unzip", "-q", "-o", str(zipped), "-d", str(configs_dir)],
+        check=False,
+        capture_output=is_captured(),
+    )
+    zipped.unlink(missing_ok=True)
+
+
+def _show_files(files: _NodeFiles, configs_dir: Path, vpn_type: str) -> None:
+    """Show the files, and tell the user how to use them."""
+    emit(
+        f'\nVPN client config files downloaded to "configs/{configs_dir.name}/":\n', markup=False
+    )
+    for path in sorted(configs_dir.iterdir()):
+        emit(f'- "{path.name}"', markup=False)
+    if vpn_type == "openvpn":
+        emit("\nImport it to your OpenVPN or Tunnelblick client and login using:\n")
+        emit(f"  user: {files.user}", markup=False)
+        # The dashboard keeps its output on the screen. Do not show the password there.
+        shown = "(hidden)" if is_captured() else files.password
+        emit(f"  password: {shown}\n", markup=False)
+    else:
+        emit(
+            f'\nImport the "{files.user}.p12" / mobileconfig profile as appropriate '
+            "for your client.\n",
+            markup=False,
         )

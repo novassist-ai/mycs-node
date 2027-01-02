@@ -226,7 +226,6 @@ def test_terraform_init_passes_backend_args(monkeypatch, tmp_path: Path) -> None
     env = {"AWS_ACCESS_KEY": "a", "AWS_SECRET_KEY": "b"}
     terraform_init(
         node_type="sandbox",
-        cloud="aws",
         region="us-east-1",
         base_name="demo",
         template_dir=tmp_path,
@@ -284,8 +283,8 @@ def test_terraform_apply_writes_output_and_keys(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(
         "vpn_node_builder.terraform.lifecycle.run_terraform", fake_run_tf
     )
-    output = terraform_apply(template_dir=template, work_dir=work, environ={})
-    assert output.is_file()
+    terraform_apply(template_dir=template, work_dir=work, environ={})
+    assert (work / "output.json").is_file()
     assert (work / "apply.log").is_file()
     assert printed == ["streamed"]
     key = work / "node1-ssh-key.pem"

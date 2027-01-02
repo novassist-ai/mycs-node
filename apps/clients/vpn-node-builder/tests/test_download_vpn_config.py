@@ -11,7 +11,10 @@ import pytest
 
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.operations import vpn_config as dl
+from vpn_node_builder.operations.deployment import Deployment
 from vpn_node_builder.operations.target import NodeTarget
+
+NODE = NodeTarget("sandbox", "aws", "us-east-1")
 
 
 @pytest.fixture
@@ -94,16 +97,9 @@ def test_client_tunnel_is_only_for_openvpn(
             }
         )
     )
-    workspace = SimpleNamespace(working_dir=tmp_path)
-    monkeypatch.setattr(
-        dl, "prepare_command_context", lambda *a, **k: SimpleNamespace(environ={})
-    )
-    monkeypatch.setattr(
-        dl,
-        "resolve_deployment",
-        lambda *a, **k: (SimpleNamespace(workspace=workspace), run_dir),
-    )
-    monkeypatch.setattr(dl, "deployment_folder", lambda *a, **k: "proj")
+    recipe = SimpleNamespace(workspace=SimpleNamespace(working_dir=tmp_path))
+    deployment = Deployment(NODE, recipe, run_dir, {"VPNB_WORKSPACE_NAME": "proj"}, None)
+    monkeypatch.setattr(dl, "open_deployment", lambda *a: deployment)
     monkeypatch.setattr(dl.platform, "system", lambda: "Linux")
     monkeypatch.setattr(dl.subprocess, "run", lambda *a, **k: None)
     names: list[str] = []
@@ -113,7 +109,10 @@ def test_client_tunnel_is_only_for_openvpn(
         dest.write_text("x")
 
     monkeypatch.setattr(dl, "_download", fake)
-    dl.download_vpn_config(
-        NodeTarget("sandbox", "aws", "us-east-1"), user="user1", password="pw"
+    dl.download_vpn_config(NODE, user="user1", password="pw")
+    config = "proj-aws-us-east-1"
+    assert names == (
+        ["client_tunnel", "openvpn-config.tunnelblick.zip", f"{config}.ovpn"]
+        if tunnel
+        else [f"{config}.mobileconfig", "user1.p12"]
     )
-    assert ("client_tunnel" in names) is tunnel

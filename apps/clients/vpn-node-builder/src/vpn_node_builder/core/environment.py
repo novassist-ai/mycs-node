@@ -40,6 +40,7 @@ REQUIRED_TOOLS: tuple[tuple[str, str], ...] = (
 
 CLOUD_CREDS_FILENAME = "cloud-creds.sh"
 BUILD_VARS_FILENAME = "build-vars.sh"
+CONTROL_FILENAMES = (CLOUD_CREDS_FILENAME, BUILD_VARS_FILENAME)
 
 _EXPORT_RE = re.compile(
     r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$"

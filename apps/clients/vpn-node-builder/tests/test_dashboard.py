@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import pty
 import select
@@ -20,9 +21,8 @@ from typer.main import get_command
 from tests.fake_tools import make_project
 from vpn_node_builder.cli import app as cli
 from vpn_node_builder.dashboard.actions import (
+    ACTIONS,
     EXCLUDED_OPTIONS,
-    NODE_ACTIONS,
-    WORKSPACE_ACTIONS,
 )
 from vpn_node_builder.dashboard.app import Dashboard
 from vpn_node_builder.dashboard.dialogs import ConfirmDialog, DeployDialog, MessageDialog
@@ -90,7 +90,8 @@ def dashboard_test(
 def test_each_command_and_option_is_in_the_dashboard() -> None:
     """Add a new command or option to ``dashboard/actions.py`` too."""
     offered: dict[str, set[str]] = {}
-    for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS):
+    for action in ACTIONS.values():
+        assert hasattr(Dashboard, f"_do_{action.id}")
         offered.setdefault(action.command, set()).update(action.options)
     # The node comes from the table or the form. The "t" key sets debug.
     common = {"node_type", "cloud", "region", "debug"}
@@ -104,7 +105,7 @@ def test_each_command_and_option_is_in_the_dashboard() -> None:
 def test_start_shows_nodes_and_their_status(tmp_path, monkeypatch) -> None:
     async def steps(s: Session) -> None:
         await s.ready()
-        assert s.app.selected_target() == NODE
+        assert s.app.table.selected == NODE
         assert s.status() == "running"
         title = str(s.app.query_one("#title", Static).content)
         assert "workspace: my-nodes" in title
@@ -269,7 +270,7 @@ def test_stop_and_destroy(tmp_path, monkeypatch) -> None:
         await s.pilot.press(*"us-east-1")
         await s.pilot.click("#yes")
         await s.until(lambda: any("destroy" in call for call in s.calls()))
-        await s.until(lambda: not s.app.records)
+        await s.until(lambda: not s.app.table.records)
         assert s.app.table.border_subtitle
 
     dashboard_test(tmp_path, monkeypatch, steps)
@@ -308,7 +309,7 @@ def test_deploy_form_for_a_new_node(tmp_path, monkeypatch) -> None:
         command = str(dialog.query_one("#command", Static).content)
         assert command == "Command: vpnb deploy-node sandbox aws -r eu-west-1 -a"
         dialog.query_one("#deploy", Button).press()
-        await s.until(lambda: len(s.app.records) == 2)
+        await s.until(lambda: len(s.app.table.records) == 2)
         await s.ready()
 
     dashboard_test(tmp_path, monkeypatch, steps)
@@ -347,6 +348,67 @@ def test_cloud_problem_gives_unknown_status(tmp_path, monkeypatch) -> None:
         (project / "cloud-creds.sh").write_text("")
 
     dashboard_test(tmp_path, monkeypatch, steps, prepare=no_credentials)
+
+
+def test_damaged_output_file_does_not_close_the_dashboard(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        output = s.project / ".workspace/run/sandbox/aws/us-east-1/output.json"
+        output.write_text("{")
+        await s.pilot.press("r")
+        await s.pilot.pause(0.2)
+        await s.ready()
+        assert s.app.is_running
+        assert "output.json" in str(s.app.table.border_subtitle)
+        # The last known nodes stay in the table.
+        assert s.app.table.selected == NODE
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_refresh_during_a_refresh_reads_the_status_again(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        before = len(s.calls("aws"))
+        s.app.refresh_nodes()
+        s.app.refresh_nodes()
+        s.app.refresh_nodes()
+        await s.ready()
+        assert len(s.calls("aws")) == before + 2
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_cancel_of_the_region_question_keeps_the_plan(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        s.app.action_start("rebuild")
+        await s.pilot.pause()
+        await s.pilot.click("#plan")
+        await s.until(lambda: s.app.approval.display)
+        await s.pilot.click("#approve")
+        await s.pilot.pause()
+        await s.pilot.press("escape")
+        await s.pilot.pause()
+        assert s.app.approval.display
+        assert not any("apply" in call for call in s.calls())
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_ssh_that_is_not_installed_keeps_the_dashboard_open(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        monkeypatch.setattr(s.app, "suspend", contextlib.nullcontext)
+        monkeypatch.setattr(
+            "vpn_node_builder.operations.nodes.ssh_command", lambda target: ["no-such-tool"]
+        )
+        await s.pilot.press("s")
+        await s.until(lambda: "Could not run no-such-tool" in s.text())
+        assert s.app.is_running
+        assert "failed" in s.app.last_result
+
+    dashboard_test(tmp_path, monkeypatch, steps)
 
 
 @pytest.mark.parametrize("accept", [True, False])

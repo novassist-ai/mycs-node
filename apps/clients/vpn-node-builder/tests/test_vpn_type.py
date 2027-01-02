@@ -10,6 +10,7 @@ from vpn_node_builder.core.init_files import BUILD_VARS_STUB
 from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
 from vpn_node_builder.core.workspace import ValidatedWorkspace, WorkspaceContext
 from vpn_node_builder.operations import deploy as dn
+from vpn_node_builder.operations import deployment
 from vpn_node_builder.operations.context import CommandContext
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.terraform.lifecycle import has_remote_modules
@@ -99,10 +100,10 @@ def _patch_deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environ: dict
     def record(name: str):
         return lambda **k: calls.append((name, k["environ"].get(VPN_TYPE_VAR)))
 
-    monkeypatch.setattr(dn, "prepare_command_context", lambda *a, **k: ctx)
-    monkeypatch.setattr(dn, "resolve_deployment", lambda *a, **k: (validated, run_dir))
-    monkeypatch.setattr(dn, "set_cloud_region", lambda *a, **k: None)
-    monkeypatch.setattr(dn, "terraform_init", record("init"))
+    monkeypatch.setattr(deployment, "prepare_command_context", lambda *a, **k: ctx)
+    monkeypatch.setattr(deployment, "resolve_deployment", lambda *a, **k: (validated, run_dir))
+    monkeypatch.setattr(deployment, "set_cloud_region", lambda *a, **k: None)
+    monkeypatch.setattr(deployment, "terraform_init", record("init"))
     monkeypatch.setattr(dn, "terraform_plan", record("plan"))
     return run_dir, calls
 

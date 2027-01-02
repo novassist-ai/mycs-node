@@ -8,8 +8,7 @@ from pathlib import Path
 
 from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.core.environment import (
-    BUILD_VARS_FILENAME,
-    CLOUD_CREDS_FILENAME,
+    CONTROL_FILENAMES,
     source_shell_files,
     validate_environment,
 )
@@ -26,9 +25,14 @@ from vpn_node_builder.core.workspace import (
     validate_workspace,
 )
 
+# The outputs of a different node, which a recipe uses as inputs.
+INPUT_VARS_FILENAME = "input-vars.sh"
+
 
 @dataclass
 class CommandContext:
+    """The workspace, its variables and the sign-in of one operation."""
+
     workspace: WorkspaceContext
     environ: dict[str, str]
     session: CloudSession
@@ -53,11 +57,7 @@ def prepare_command_context(
 def load_soft_environ(cwd: Path) -> dict[str, str]:
     """Merge cloud-creds / build-vars into a copy of os.environ (never raises)."""
     environ = dict(os.environ)
-    files = [
-        cwd / CLOUD_CREDS_FILENAME,
-        cwd / BUILD_VARS_FILENAME,
-    ]
-    present = [p for p in files if p.is_file()]
+    present = [cwd / name for name in CONTROL_FILENAMES if (cwd / name).is_file()]
     if not present:
         return environ
     try:
@@ -140,16 +140,8 @@ def _missing_region_message(ctx: CommandContext, cloud: str) -> str:
     return f"{header}\n\n{listing}"
 
 
-def require_run_dir(run_dir: Path) -> None:
-    if not run_dir.is_dir():
-        raise VpnNodeBuilderError(
-            "Deployment workspace path does not exist. "
-            "The server may not have been deployed."
-        )
-
-
 def load_input_vars(run_dir: Path, environ: dict[str, str]) -> None:
-    """Merge ``input-vars.sh`` exports into environ if present (bash-sourced)."""
-    path = run_dir / "input-vars.sh"
+    """Merge ``input-vars.sh`` exports into environ if the file exists."""
+    path = run_dir / INPUT_VARS_FILENAME
     if path.is_file():
         environ.update(source_shell_files([path], environ=environ))

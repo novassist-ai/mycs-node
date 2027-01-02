@@ -11,14 +11,19 @@ from vpn_node_builder.cloud.nodes import NodeRecord
 class Action:
     """One line in the action list.
 
-    ``options`` are the names of the command options that the action can set.
-    The node, and the trace output (``t`` key), apply to all actions.
+    ``Dashboard._do_<id>`` does the action. ``options`` are the names of the
+    command options that the action can set. The node, and the trace output
+    (``t`` key), apply to all actions.
     """
 
     id: str
     label: str
     command: str
     options: tuple[str, ...] = ()
+    # False for an action that can start during a different operation.
+    exclusive: bool = True
+    # False for an action that can start without the configuration files.
+    needs_files: bool = True
 
 
 _DEPLOY_OPTIONS = ("show", "clean", "init", "no_idle_shutdown", "dev")
@@ -31,7 +36,13 @@ NODE_ACTIONS = (
     Action("stop", "Stop the node", "stop-node"),
     Action("start", "Start the node", "start-node"),
     Action("tunnel", "Start a tunnel", "start-tunnel", ("tunnel_type",)),
-    Action("password", "Show administrator password", "show-nodes"),
+    Action(
+        "password",
+        "Show administrator password",
+        "show-nodes",
+        exclusive=False,
+        needs_files=False,
+    ),
     Action("upgrade", "Replace the VM, keep the data", "deploy-node", ("upgrade",)),
     Action("rebuild", "Rebuild the VM, delete the data", "deploy-node", ("rebuild",)),
     Action("reinit", "Initialize Terraform again", "reinit-node"),
@@ -40,18 +51,26 @@ NODE_ACTIONS = (
 
 WORKSPACE_ACTIONS = (
     Action("new", "Deploy a new node", "deploy-node", _DEPLOY_OPTIONS),
-    Action("refresh", "Refresh the node status", "show-nodes"),
+    Action(
+        "refresh",
+        "Refresh the node status",
+        "show-nodes",
+        exclusive=False,
+        needs_files=False,
+    ),
     Action("regions", "Show cloud regions", "show-regions"),
-    Action("doctor", "Check the configuration", "doctor"),
-    Action("init", "Create configuration files", "init"),
+    Action("doctor", "Check the configuration", "doctor", needs_files=False),
+    Action("init", "Create configuration files", "init", needs_files=False),
     Action("destroy_all", "Destroy all nodes and state", "destroy-all"),
 )
+
+ACTIONS = {action.id: action for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS)}
 
 # These options have no place in the dashboard, which always asks for approval.
 EXCLUDED_OPTIONS = {"destroy-all": {"yes"}}
 
 
-def unavailable_reason(action: Action, node: NodeRecord, *, masking: bool) -> str | None:
+def unavailable_reason(action: Action, node: NodeRecord) -> str | None:
     """Tell why ``node`` cannot do ``action`` now, or return None."""
     running = node.state == "running"
     if action.id == "download":
@@ -60,7 +79,7 @@ def unavailable_reason(action: Action, node: NodeRecord, *, masking: bool) -> st
         return None if running else "node is not on"
     if action.id == "ssh":
         return None if running else "node is not on"
-    if action.id == "tunnel" and not masking:
+    if action.id == "tunnel" and not node.has_masking:
         return "no traffic masking"
     if action.id == "password" and not node.root_passwd:
         return "no password"
@@ -68,6 +87,6 @@ def unavailable_reason(action: Action, node: NodeRecord, *, masking: bool) -> st
 
 
 def node_actions(node: NodeRecord) -> list[Action]:
-    """Show only one of stop and start."""
+    """Return the actions for ``node``, with only one of stop and start."""
     hidden = "stop" if node.state == "stopped" else "start"
     return [action for action in NODE_ACTIONS if action.id != hidden]

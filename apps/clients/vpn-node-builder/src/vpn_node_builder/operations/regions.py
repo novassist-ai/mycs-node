@@ -25,6 +25,7 @@ _DOCS = {
 
 
 def regions_of(cloud: str) -> list[str]:
+    """Return the names of the regions. This asks the cloud."""
     ctx = prepare_command_context()
     if cloud not in _DOCS:
         raise VpnNodeBuilderError(f'Unknown cloud "{cloud}". Use aws, azure, or google.')
