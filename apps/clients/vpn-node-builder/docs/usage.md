@@ -127,9 +127,8 @@ vpnb
 The dashboard shows:
 
 - **Nodes**, at the top. The table shows the status of each node in the cloud. If the cloud
-  does not answer, the status is `unknown`. `running` tells only that the VM is on. The table
-  does not show a node whose first deployment failed. To try again, deploy it again with the
-  same region. To remove its resources, use `destroy-node` with that region.
+  does not answer, the status is `unknown`. `running` tells only that the VM is on. See
+  also [Failed deployments](#failed-deployments).
 - **Actions**, on the left. The first group is for the node that you selected. The second
   group is for the workspace. An action that is not possible now is gray.
 - **Output**, on the right. It shows the output of Terraform while it runs.
@@ -158,6 +157,24 @@ After a plan, a line below the output asks if you want to deploy it. You can rea
 before you answer. The deploy calculates the changes again. Thus, if the cloud changed after
 the plan, the deploy can do other changes. To rebuild or destroy a node, you must type the name of its region. To
 destroy all nodes, you must type the workspace name.
+
+### Failed deployments
+
+A deployment that fails can leave resources in the cloud, and these can cost money. Thus, the
+table also shows these nodes:
+
+| Status | Meaning |
+|--------|---------|
+| `failed` | The first deployment failed |
+| `incomplete` | The first deployment is not complete. It runs now, or it was interrupted |
+| `running (last change failed)` | The node exists, but its last deploy or destroy failed |
+
+Select the node to see the possible actions. **Show the last error** shows the message from
+Terraform. **Deploy again** continues the deployment, and **Destroy the node** removes its
+resources. If the deployment failed before `terraform apply` started, the table does not show
+the node, because there is nothing to remove.
+
+### Operations
 
 Only one operation can run at a time. You cannot close the dashboard during an operation,
 because an interruption can damage the Terraform state.

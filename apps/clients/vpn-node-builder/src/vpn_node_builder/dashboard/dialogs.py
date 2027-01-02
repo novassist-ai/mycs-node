@@ -78,7 +78,7 @@ class MessageDialog(Dialog[bool]):
         self._text = text
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog"):
+        with VerticalScroll(classes="dialog"):
             yield Label(f"[b]{escape(self._title)}[/b]")
             yield Label(self._text, markup=False)
             with Horizontal(classes="buttons"):
@@ -157,7 +157,11 @@ _OTHER = "Other (node:cookbook:recipe)"
 
 
 class DeployDialog(Dialog[DeployRequest]):
-    """The options of ``deploy-node`` for a new node or for one that exists."""
+    """The options of ``deploy-node``.
+
+    ``choices`` are for a new node, and ``base`` is for one that exists. With
+    ``keep_idle``, the node has an idle setting that the deploy can keep.
+    """
 
     def __init__(
         self,
@@ -165,12 +169,14 @@ class DeployDialog(Dialog[DeployRequest]):
         *,
         debug: bool,
         base: DeployRequest | None = None,
+        keep_idle: bool = False,
         choices: DeployChoices | None = None,
     ) -> None:
         super().__init__()
         self._title = title
         self._debug = debug
         self._base = base
+        self._keep_idle = keep_idle
         self._choices = choices
 
     def compose(self) -> ComposeResult:
@@ -188,9 +194,10 @@ class DeployDialog(Dialog[DeployRequest]):
                     yield Label(f"No credentials in cloud-creds.sh: {missing}", classes="hint")
                 yield Label("Region (open the list and type to search)", id="region-label")
                 yield Select([], id="region", prompt="Select a cloud first", disabled=True)
-                yield Checkbox("Stop the node when it has no clients", value=True, id="idle")
-            else:
+            if self._keep_idle:
                 yield Checkbox("Never stop when idle (off: keep the current setting)", id="idle")
+            else:
+                yield Checkbox("Stop the node when it has no clients", value=True, id="idle")
             with Collapsible(title="Advanced options"):
                 yield Checkbox("Delete the local Terraform files first (-c)", id="clean")
                 yield Checkbox("Initialize Terraform again (-i)", id="init")
@@ -239,7 +246,7 @@ class DeployDialog(Dialog[DeployRequest]):
             clean=self.query_one("#clean", Checkbox).value,
             init=self.query_one("#init", Checkbox).value,
             dev=self.query_one("#dev", Checkbox).value,
-            no_idle_shutdown=not idle if self._choices else idle,
+            no_idle_shutdown=idle if self._keep_idle else not idle,
             upgrade=bool(self._base and self._base.upgrade),
             rebuild=bool(self._base and self._base.rebuild),
             show=show,

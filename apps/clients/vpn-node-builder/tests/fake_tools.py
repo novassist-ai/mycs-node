@@ -27,6 +27,7 @@ else:
     if (home / "fail").exists():
         print("Error: the cloud said no [red]")
         sys.exit(1)
+    print(f"{args[0].capitalize()} complete!")
 """
 
 AWS = r"""

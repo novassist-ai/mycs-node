@@ -9,6 +9,7 @@ from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 
 from vpn_node_builder.cloud.credentials import CloudSession
+from vpn_node_builder.core.apply_log import APPLY_LOG_FILENAME
 from vpn_node_builder.core.debug import debug_detail, debug_step
 from vpn_node_builder.core.node_output import (
     OUTPUT_FILENAME,
@@ -154,7 +155,6 @@ def terraform_apply(
 ) -> None:
     """Deploy, and write the outputs and the SSH keys of the node."""
     start = time.time()
-    apply_log = work_dir / "apply.log"
     debug_step("terraform apply")
     # Stream full apply output (including Outputs:). Secrets must be marked
     # ``sensitive = true`` in cookbook / module outputs so Terraform redacts them.
@@ -163,7 +163,7 @@ def terraform_apply(
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
-        log_path=apply_log,
+        log_path=work_dir / APPLY_LOG_FILENAME,
         console_filter=compose_filters(HideRandomStringFilter()),
     )
 
@@ -211,14 +211,13 @@ def terraform_destroy(
     work_dir: Path,
     environ: MutableMapping[str, str],
 ) -> None:
-    apply_log = work_dir / "apply.log"
     debug_step("terraform destroy")
     run_terraform_tee(
         ["destroy", "-auto-approve"],
         template_dir=template_dir,
         work_dir=work_dir,
         environ=environ,
-        log_path=apply_log,
+        log_path=work_dir / APPLY_LOG_FILENAME,
         console_filter=compose_filters(HideRandomStringFilter()),
     )
     (work_dir / OUTPUT_FILENAME).unlink(missing_ok=True)

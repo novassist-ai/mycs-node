@@ -11,7 +11,8 @@ from vpn_node_builder.cloud.nodes import NodeRecord
 from vpn_node_builder.operations.nodes import target_of
 from vpn_node_builder.operations.target import NodeTarget
 
-_STATE_STYLES = {"running": "green", "stopped": "yellow", "unknown": "red"}
+_STATE_STYLES = {"running": "green", "stopped": "yellow", "incomplete": "yellow"}
+_PROBLEM_STYLE = "red"
 
 
 class NodeTable(DataTable[str | Text]):
@@ -36,8 +37,10 @@ class NodeTable(DataTable[str | Text]):
         self.records = {target_of(node): node for node in found}
         self.clear()
         for node in found:
-            state = Text(node.state, style=_STATE_STYLES.get(node.state, ""))
-            cells = (node.node_type, node.cloud, node.region, node.address, state, node.version)
+            problem = node.error or node.state == "unknown"
+            style = _PROBLEM_STYLE if problem else _STATE_STYLES.get(node.state, "")
+            status = Text(node.status, style=style)
+            cells = (node.node_type, node.cloud, node.region, node.address, status, node.version)
             self.add_row(*(cell if isinstance(cell, Text) else Text(cell or "-") for cell in cells))
         if selected in self.records:
             self.move_cursor(row=list(self.records).index(selected))

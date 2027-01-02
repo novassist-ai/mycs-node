@@ -1,18 +1,20 @@
-"""Discover deployed nodes from workspace output.json files."""
+"""Find the nodes of a workspace, and read their state from the cloud."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from vpn_node_builder.cloud import CLOUD_VAGRANT_VBOX
 from vpn_node_builder.cloud.credentials import CloudSession, ensure_cloud_cli
 from vpn_node_builder.cloud.regions import first_zone_for_region
+from vpn_node_builder.core.apply_log import APPLY_LOG_FILENAME, read_apply_log
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.node_output import (
     OUTPUT_FILENAME,
@@ -27,7 +29,13 @@ from vpn_node_builder.core.workspace import clouds_without_regions
 
 @dataclass(frozen=True)
 class NodeRecord:
-    """One deployed node, from its ``output.json``. ``state`` comes from the cloud."""
+    """One node of the workspace.
+
+    The data comes from ``output.json``, which a successful deployment writes.
+    ``state`` comes from the cloud. If the first deployment did not succeed,
+    there is no ``output.json``: ``deployed`` is False, and ``state`` is
+    ``failed``, or ``incomplete`` while the deployment runs.
+    """
 
     node_type: str
     cloud: str
@@ -43,19 +51,44 @@ class NodeRecord:
     instance_name: str
     ssh_user: str
     has_masking: bool
+    deployed: bool
+    # The error of the last deploy or destroy. This is empty after a success.
+    error: str
+
+    @property
+    def status(self) -> str:
+        """The state, and a note if the last change of a deployed node failed."""
+        return f"{self.state} (last change failed)" if self.deployed and self.error else self.state
 
 
-def iter_output_files(workspace_root: Path) -> Iterator[Path]:
-    if not workspace_root.is_dir():
-        return
-    yield from workspace_root.rglob(OUTPUT_FILENAME)
+def find_run_dirs(workspace_root: Path) -> list[Path]:
+    """Return the directories of the nodes that are deployed, or that are partly deployed.
+
+    Terraform starts to write a log before it makes the first resource. Thus, a
+    log with no ``output.json`` shows a deployment that did not succeed.
+    """
+    # <node type>/<cloud> for a cloud with no regions, or <node type>/<cloud>/<region>.
+    found = {
+        path.parent
+        for name in (OUTPUT_FILENAME, APPLY_LOG_FILENAME)
+        for pattern in (f"*/*/{name}", f"*/*/*/{name}")
+        for path in workspace_root.glob(pattern)
+    }
+    return sorted(path for path in found if (path / OUTPUT_FILENAME).is_file() or _is_partial(path))
 
 
-def parse_node_from_output(
-    output_path: Path, *, environ: dict[str, str] | None = None
-) -> NodeRecord:
+def _is_partial(run_dir: Path) -> bool:
+    log = read_apply_log(run_dir)
+    return log is not None and not log.destroyed
+
+
+def read_node(run_dir: Path, *, environ: dict[str, str] | None = None) -> NodeRecord:
     """Read one node. Its path gives the node type, the cloud and the region."""
-    output = read_node_output(output_path)
+    output_path = run_dir / OUTPUT_FILENAME
+    deployed = output_path.is_file()
+    output: dict[str, Any] = read_node_output(output_path) if deployed else {}
+    log = read_apply_log(run_dir)
+    error = log.error if log else ""
     instance = first_instance(output)
 
     def instance_text(*names: str) -> str:
@@ -67,23 +100,17 @@ def parse_node_from_output(
     if not address and private_ip:
         address = f"{private_ip}[private]"
 
-    region_path = output_path.parent
-    region = region_path.name
-    without_regions = clouds_without_regions(environ)
-    if region in without_regions:
-        cloud_path = region_path
-        region = ""
+    if run_dir.name in clouds_without_regions(environ):
+        cloud_path, region = run_dir, ""
     else:
-        cloud_path = region_path.parent
-    cloud = cloud_path.name
-    node_type = cloud_path.parent.name
+        cloud_path, region = run_dir.parent, run_dir.name
 
     return NodeRecord(
-        node_type=node_type,
-        cloud=cloud,
+        node_type=cloud_path.parent.name,
+        cloud=cloud_path.name,
         region=region,
         address=address,
-        state="unknown",
+        state="unknown" if deployed else "failed" if error else "incomplete",
         # Old releases write "prefix_1.2.3". New releases write only the version.
         version=output_text(output, "cb_node_version").strip().rsplit("_", 1)[-1],
         root_user=instance_text("root_user"),
@@ -94,6 +121,8 @@ def parse_node_from_output(
         instance_name=instance_text("name"),
         ssh_user=instance_text("ssh_user"),
         has_masking=has_masking(output),
+        deployed=deployed,
+        error=error,
     )
 
 
@@ -201,20 +230,19 @@ def list_nodes(
 ) -> list[NodeRecord]:
     """Return the nodes with their state. Ask the clouds for all states at once."""
     resolver = state_fn or get_node_state
-    records = [
-        parse_node_from_output(path, environ=environ)
-        for path in sorted(iter_output_files(workspace_root))
-    ]
+    records = [read_node(path, environ=environ) for path in find_run_dirs(workspace_root)]
     if not records:
         return []
     if state_fn is None:
         # Sign in one time for each cloud, before the parallel requests use the session.
-        for cloud in {record.cloud for record in records}:
+        for cloud in {record.cloud for record in records if record.deployed}:
             # After an error here, get_node_state gives "unknown".
             with suppress(VpnNodeBuilderError):
                 ensure_cloud_cli(cloud, session, environ)
 
     def with_state(record: NodeRecord) -> NodeRecord:
+        if not record.deployed:
+            return record
         state = resolver(
             record.cloud,
             record.region,

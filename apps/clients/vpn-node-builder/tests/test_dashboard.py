@@ -15,7 +15,7 @@ import pytest
 from rich.text import Text
 from textual import events
 from textual.pilot import Pilot
-from textual.widgets import Button, Checkbox, Input, Select, Static
+from textual.widgets import Button, Checkbox, Input, Label, Select, Static
 from typer.main import get_command
 
 from tests.fake_tools import make_project
@@ -256,6 +256,89 @@ def test_failed_operation_keeps_the_dashboard_open(tmp_path, monkeypatch) -> Non
         assert not s.app.approval.display
 
     dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_failed_first_deployment_can_be_deployed_again_or_destroyed(
+    tmp_path, monkeypatch
+) -> None:
+    async def steps(s: Session) -> None:
+        async def deploy_again() -> None:
+            s.app.action_start("deploy")
+            await s.pilot.pause()
+            assert s.app.screen.query_one("#idle", Checkbox).value
+            s.app.screen.query_one("#deploy", Button).press()
+            await s.pilot.pause()
+            await s.ready()
+
+        await s.ready()
+        (s.home / "fail").touch()
+        await s.pilot.press("n")
+        await s.pilot.pause()
+        region = s.app.screen.query_one("#region", Select)
+        await s.until(lambda: not region.disabled)
+        region.value = "us-east-1"
+        await s.pilot.pause()
+        s.app.screen.query_one("#deploy", Button).press()
+        await s.until(lambda: s.app.table.selected == NODE)
+        await s.ready()
+        assert s.status() == "failed"
+        labels = {o.id: str(o.prompt) for o in s.app.actions.options if o.id}
+        assert "Deploy again" in labels["deploy"]
+        assert {"error", "destroy"} < labels.keys()
+        assert not {"ssh", "stop", "start", "password", "rebuild"} & labels.keys()
+        await s.pilot.press("s")
+        assert not isinstance(s.app.screen, MessageDialog)
+
+        s.app.action_start("error")
+        await s.pilot.pause()
+        assert isinstance(s.app.screen, MessageDialog)
+        shown = " ".join(str(label.content) for label in s.app.screen.query(Label))
+        assert "Error: the cloud said no [red]" in shown
+        assert "us-east-1/apply.log" in shown
+        await s.pilot.press("escape")
+
+        await deploy_again()
+        assert s.status() == "failed"
+        s.app.action_start("destroy")
+        await s.pilot.pause()
+        await s.pilot.press("escape")
+        (s.home / "fail").unlink()
+        await deploy_again()
+        assert s.status() == "running"
+        assert "error" not in {o.id for o in s.app.actions.options}
+
+        # A failed change of a deployed node keeps its state and its actions.
+        (s.home / "fail").touch()
+        s.app.action_start("deploy")
+        await s.pilot.pause()
+        assert not s.app.screen.query_one("#idle", Checkbox).value
+        s.app.screen.query_one("#deploy", Button).press()
+        await s.pilot.pause()
+        await s.ready()
+        assert s.status() == "running (last change failed)"
+        assert {"error", "ssh"} < {o.id for o in s.app.actions.options}
+
+    dashboard_test(tmp_path, monkeypatch, steps, node=False)
+
+
+def test_destroy_removes_a_failed_deployment(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert s.status() == "failed"
+        s.app.action_start("destroy")
+        await s.pilot.pause()
+        await s.pilot.press(*"us-east-1")
+        await s.pilot.click("#yes")
+        await s.until(lambda: not s.app.table.records)
+        await s.ready()
+        assert any("destroy" in call for call in s.calls())
+
+    def failed(project: Path) -> None:
+        run_dir = project / ".workspace/run/sandbox/aws/us-east-1"
+        (run_dir / "output.json").unlink()
+        (run_dir / "apply.log").write_text("Error: no quota")
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=failed)
 
 
 def test_stop_and_destroy(tmp_path, monkeypatch) -> None:

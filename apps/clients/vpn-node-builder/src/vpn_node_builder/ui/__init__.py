@@ -37,7 +37,7 @@ def print_nodes_table(nodes: list[NodeRecord]) -> None:
             node.cloud,
             node.region or "-",
             (node.address or "")[:40],
-            node.state,
+            node.status,
             node.version or "-",
         )
     emit(table)

@@ -43,6 +43,7 @@ NODE_ACTIONS = (
         exclusive=False,
         needs_files=False,
     ),
+    Action("error", "Show the last error", "show-nodes", exclusive=False, needs_files=False),
     Action("upgrade", "Replace the VM, keep the data", "deploy-node", ("upgrade",)),
     Action("rebuild", "Rebuild the VM, delete the data", "deploy-node", ("rebuild",)),
     Action("reinit", "Initialize Terraform again", "reinit-node"),
@@ -66,12 +67,17 @@ WORKSPACE_ACTIONS = (
 
 ACTIONS = {action.id: action for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS)}
 
+# The actions for a node whose first deployment did not succeed.
+_PARTIAL_NODE_ACTIONS = {"plan", "deploy", "error", "reinit", "destroy"}
+
 # These options have no place in the dashboard, which always asks for approval.
 EXCLUDED_OPTIONS = {"destroy-all": {"yes"}}
 
 
 def unavailable_reason(action: Action, node: NodeRecord) -> str | None:
     """Tell why ``node`` cannot do ``action`` now, or return None."""
+    if not node.deployed and action.id not in _PARTIAL_NODE_ACTIONS:
+        return "the deployment did not succeed"
     running = node.state == "running"
     if action.id == "download":
         if node.vpn_type not in {"openvpn", "ipsec"}:
@@ -83,10 +89,19 @@ def unavailable_reason(action: Action, node: NodeRecord) -> str | None:
         return "no traffic masking"
     if action.id == "password" and not node.root_passwd:
         return "no password"
+    if action.id == "error" and not node.error:
+        return "no error"
     return None
 
 
 def node_actions(node: NodeRecord) -> list[Action]:
-    """Return the actions for ``node``, with only one of stop and start."""
-    hidden = "stop" if node.state == "stopped" else "start"
-    return [action for action in NODE_ACTIONS if action.id != hidden]
+    """Return the actions to show for ``node``.
+
+    Show only one of stop and start, and show the error only if there is one.
+    """
+    hidden = {"stop" if node.state == "stopped" else "start"}
+    if not node.error:
+        hidden.add("error")
+    if not node.deployed:
+        hidden |= ACTIONS.keys() - _PARTIAL_NODE_ACTIONS
+    return [action for action in NODE_ACTIONS if action.id not in hidden]

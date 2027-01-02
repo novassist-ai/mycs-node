@@ -18,6 +18,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Footer, Label, OptionList, Static
 
 from vpn_node_builder.cloud.nodes import NodeRecord
+from vpn_node_builder.core.apply_log import APPLY_LOG_FILENAME
 from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, configured_clouds
 from vpn_node_builder.core.debug import set_debug
 from vpn_node_builder.core.environment import CONTROL_FILENAMES
@@ -246,7 +247,12 @@ class Dashboard(App[None]):
 
     def _status_is_unknown(self) -> None:
         """Keep the last known nodes, but do not show an old status."""
-        self.table.show([replace(node, state="unknown") for node in self.table.records.values()])
+        self.table.show(
+            [
+                replace(node, state="unknown") if node.deployed else node
+                for node in self.table.records.values()
+            ]
+        )
         self._show_actions()
 
     def _refresh_ended(self, subtitle: str) -> None:
@@ -317,11 +323,16 @@ class Dashboard(App[None]):
             )
         )
 
+    def _do_error(self, target: NodeTarget) -> None:
+        log = self._log_path(target, APPLY_LOG_FILENAME)
+        error = f"{self.table.records[target].error}\n\nFull log: {self._relative(log)}"
+        self.push_screen(MessageDialog(f"Last error of {target.label}", error))
+
     def _do_plan(self, target: NodeTarget) -> None:
         self._deploy(DeployRequest(target, show=True))
 
     def _do_deploy(self, target: NodeTarget) -> None:
-        self._open_deploy_form("Apply configuration changes", DeployRequest(target))
+        self._open_deploy_form("Deploy", DeployRequest(target))
 
     def _do_upgrade(self, target: NodeTarget) -> None:
         self._open_deploy_form(
@@ -335,7 +346,11 @@ class Dashboard(App[None]):
 
     def _open_deploy_form(self, title: str, base: DeployRequest) -> None:
         dialog = DeployDialog(
-            f"{title}: {base.target.label}", base=base, debug=self.trace_output
+            f"{title}: {base.target.label}",
+            base=base,
+            # A node that is not deployed has no settings to keep.
+            keep_idle=self.table.records[base.target].deployed,
+            debug=self.trace_output,
         )
         self.push_screen(dialog, self._deploy_form_closed)
 
@@ -404,7 +419,7 @@ class Dashboard(App[None]):
             f"{'plan' if request.show else 'deploy'} {request.target.label}",
             request.command(debug=self.trace_output),
             lambda: deploy(request),
-            log=self._log_path(request.target, "plan.log" if request.show else "apply.log"),
+            log=self._log_path(request.target, "plan.log" if request.show else APPLY_LOG_FILENAME),
             done=planned if request.show else None,
         )
 
@@ -519,6 +534,10 @@ class Dashboard(App[None]):
         assert self.workspace is not None
         return self.workspace.workspace_root / target.label / name
 
+    def _relative(self, path: Path) -> Path:
+        assert self.workspace is not None
+        return path.relative_to(self.workspace.working_dir)
+
     def _run_simple(
         self, action_id: str, target: NodeTarget, operation: Callable[[NodeTarget], None]
     ) -> None:
@@ -527,7 +546,7 @@ class Dashboard(App[None]):
             f"{action_id} {target.label}",
             self._command(action_id, target),
             lambda: operation(target),
-            log=self._log_path(target, "apply.log"),
+            log=self._log_path(target, APPLY_LOG_FILENAME),
         )
 
     def _run(
@@ -587,8 +606,7 @@ class Dashboard(App[None]):
         self.busy = False
         self._show_result(title, error)
         if log:
-            assert self.workspace is not None
-            path = log.relative_to(self.workspace.working_dir)
+            path = self._relative(log)
             self.output.add(Text(f"\nFull log: {path}", style="dim"))
             self.last_result += f" (log: {path})"
         if done and not error:

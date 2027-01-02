@@ -29,7 +29,10 @@ class ActionList(OptionList):
             options.append(_heading(target_of(node).label))
             for action in node_actions(node):
                 reason = unavailable_reason(action, node)
-                label = f"  {action.label}" + (f" ({reason})" if reason else "")
+                name = action.label
+                if action.id == "deploy" and not node.deployed:
+                    name = "Deploy again"
+                label = f"  {name}" + (f" ({reason})" if reason else "")
                 options.append(Option(label, id=action.id, disabled=bool(reason)))
         options.append(_heading("Workspace"))
         options += [Option(f"  {action.label}", id=action.id) for action in WORKSPACE_ACTIONS]
