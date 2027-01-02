@@ -130,6 +130,10 @@ def test_start_shows_nodes_and_their_status(tmp_path, monkeypatch) -> None:
         s.app.action_start("password")
         await s.pilot.pause()
         assert isinstance(s.app.screen, MessageDialog)
+        copied: list[str] = []
+        monkeypatch.setattr(s.app, "copy_to_clipboard", copied.append)
+        await s.pilot.click("#copy")
+        assert copied == ["s3cret-admin"]
         assert s.calls() == []
 
     dashboard_test(tmp_path, monkeypatch, steps)
@@ -877,6 +881,8 @@ def test_settings_dialog_changes_build_vars(tmp_path, monkeypatch) -> None:
         assert dialog.query_one("#MY_OWN", Input).value == "my-nodes"
         port = dialog.query_one("#TF_VAR_bastion_admin_api_port", Input)
         assert port.placeholder == "default: 443 (VirtualBox: 10443)"
+        users = dialog.query_one("#TF_VAR_vpn_users", Input)
+        assert (users.value, users.placeholder) == ("", "name|password,name|password")
         dialog.query_one("#TF_VAR_vpn_type", Select).value = "ovpn"
         idle = dialog.query_one("#TF_VAR_idle_shutdown_time", Input)
         idle.value = "soon"

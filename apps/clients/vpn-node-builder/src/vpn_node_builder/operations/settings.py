@@ -48,6 +48,8 @@ class Setting:
     # A regular expression for the full value.
     pattern: str = ""
     secret: bool = False
+    # Shows the format in an empty field that has no default.
+    example: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,11 +93,19 @@ DEPLOYMENT_SETTINGS = (
         "VPN",
         (
             Setting(VPN_TYPE_VAR, "VPN type", "ipsec", choices=SUPPORTED_VPN_TYPES),
-            Setting("TF_VAR_vpn_users", "VPN users", pattern=f"{_VPN_USER}(,{_VPN_USER})*"),
+            Setting(
+                "TF_VAR_vpn_users",
+                "VPN users",
+                pattern=f"{_VPN_USER}(,{_VPN_USER})*",
+                example="name|password,name|password",
+            ),
             Setting("TF_VAR_mask_vpn_traffic", "Hide OpenVPN traffic", "no", choices=_YES_NO),
             Setting("TF_VAR_idle_shutdown_time", "Idle minutes to stop", "10", pattern=_NUMBER),
         ),
-        hint="VPN users: name|password,name|password. Change the example passwords.",
+        hint=(
+            "VPN users: name|password,name|password. Set them before you deploy a node, "
+            "because only a new or rebuilt node gets them."
+        ),
     ),
     SettingGroup(
         "Node address",

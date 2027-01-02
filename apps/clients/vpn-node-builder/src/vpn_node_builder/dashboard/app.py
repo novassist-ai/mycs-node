@@ -460,6 +460,7 @@ class Dashboard(App[None]):
             MessageDialog(
                 f"Administrator of {target.label}",
                 f"User:     {node.root_user}\nPassword: {node.root_passwd}",
+                secret=node.root_passwd,
             )
         )
 

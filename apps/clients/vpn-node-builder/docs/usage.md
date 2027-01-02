@@ -83,7 +83,7 @@ If you use Docker, put the Google key file in the project directory. Then set
 | Variable | Function |
 |----------|----------|
 | `TF_VAR_vpn_type` | The VPN type. See the table that follows. |
-| `TF_VAR_vpn_users` | A list of VPN users: `"user1\|password1,user2\|password2"` |
+| `TF_VAR_vpn_users` | The VPN users, in the format `"name\|password,name\|password"`. The default is empty. |
 | `TF_VAR_idle_shutdown_time` | The time in minutes before a node with no clients stops |
 | `TF_VAR_mask_vpn_traffic` | `yes` starts the servers that hide OpenVPN traffic |
 | `TF_VAR_configure_admin_network` | `true` gives the node a static IP address, and makes an internal network for applications. See [Node address](#node-address). |
@@ -92,7 +92,9 @@ If you use Docker, put the Google key file in the project directory. Then set
 | `TF_VAR_certify_bastion` | `true` gets a certificate from Let's Encrypt. A DNS zone is necessary. |
 | `TF_VAR_company_name` and other names | The data for the certificate that the node signs |
 
-Change the example passwords before you deploy a node.
+Set the VPN users before you deploy a node. Only a new or rebuilt node gets them. Each node also
+has the user `mycs-user` with a random password. This password is `non_root_passwd` in the
+`output.json` file of the node.
 
 ### Node address
 
@@ -206,7 +208,8 @@ The output scrolls to the newest line. If you scroll up, it stays at that positi
 continue, go back to the bottom or push `f`.
 
 To copy text from the output, select it with the mouse. `vpnb` copies it when you release
-the button. Not all terminals permit this:
+the button. **Copy password** in the administrator dialog copies in the same way. Not all
+terminals permit this:
 
 - **iTerm2**: Set **Settings > General > Selection > Applications in terminal may access
   clipboard**. As an alternative, hold Option while you select the text, and push Cmd-C.

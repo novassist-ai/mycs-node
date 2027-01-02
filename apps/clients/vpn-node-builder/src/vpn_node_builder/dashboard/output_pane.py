@@ -172,12 +172,7 @@ class OutputPane(RichLog):
         self.release_mouse()
         text = self.screen.get_selected_text()
         if text:
-            self.app.copy_to_clipboard(text)
-            self.notify(
-                "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
-                "you select it.",
-                title="Copied",
-            )
+            copy_text(self, text)
 
     def _scroll_while_dragging(self) -> None:
         """Scroll while the user holds the pointer above or below the pane."""
@@ -231,3 +226,13 @@ class OutputPane(RichLog):
             return
         self.parent.border_title = f"Output: {self.status}"
         self.parent.border_subtitle = f"auto-scroll {'on' if self.auto_scroll else 'paused'}"
+
+
+def copy_text(widget: Widget, text: str) -> None:
+    """Copy ``text``. The terminal does not tell if it permits this."""
+    widget.app.copy_to_clipboard(text)
+    widget.notify(
+        "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
+        "you select it.",
+        title="Copied",
+    )

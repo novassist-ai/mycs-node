@@ -16,6 +16,7 @@ from textual.widgets import Button, Checkbox, Collapsible, Input, Label, Select,
 from vpn_node_builder.core.errors import error_text
 from vpn_node_builder.core.output import capture_output
 from vpn_node_builder.dashboard.actions import NO_ADDRESS
+from vpn_node_builder.dashboard.output_pane import copy_text
 from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.operations.target import NodeTarget
 
@@ -142,19 +143,29 @@ class ConfirmDialog(Dialog[bool]):
 
 
 class MessageDialog(Dialog[bool]):
-    """Show a text until the user closes it."""
+    """Show a text until the user closes it.
+
+    With ``secret``, a button copies that part of the text.
+    """
 
     FOCUS_FORM = True
 
-    def __init__(self, title: str, text: str) -> None:
+    def __init__(self, title: str, text: str, *, secret: str = "") -> None:
         super().__init__(title)
         self._text = text
+        self._secret = secret
 
     def compose_form(self) -> ComposeResult:
         yield Label(self._text, markup=False)
 
     def compose_buttons(self) -> ComposeResult:
-        yield Button("Close", id="cancel", variant="primary")
+        if self._secret:
+            yield Button("Copy password", id="copy", variant="primary")
+        yield Button("Close", id="cancel", variant="default" if self._secret else "primary")
+
+    @on(Button.Pressed, "#copy")
+    def _copy(self) -> None:
+        copy_text(self, self._secret)
 
 
 class ChoiceDialog(Dialog[str]):
