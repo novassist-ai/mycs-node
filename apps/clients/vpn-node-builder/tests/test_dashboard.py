@@ -663,7 +663,8 @@ class Terminal:
     """A real terminal that runs ``vpnb``."""
 
     def __init__(self, project: Path, environ: dict[str, str]) -> None:
-        self.screen = b""
+        self.screen = b""  # The output after the last text that was found.
+        self.output = b""  # All output.
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(project)
@@ -679,14 +680,43 @@ class Terminal:
             assert time.monotonic() < end, f"no {text!r} in {self.screen[-2000:]!r}"
             if select.select([self.fd], [], [], 0.1)[0]:
                 try:
-                    self.screen += os.read(self.fd, 65536)
+                    new = os.read(self.fd, 65536)
                 except OSError:
                     break
+                self.screen += new
+                self.output += new
         assert text.encode() in self.screen
         self.screen = self.screen.split(text.encode(), 1)[1]
 
     def send(self, keys: str) -> None:
         os.write(self.fd, keys.encode())
+
+    def close(self) -> None:
+        os.close(self.fd)
+        if self.pid:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+
+
+def test_mouse_works_in_a_terminal_with_incorrect_pixel_positions(tmp_path) -> None:
+    """iTerm2 tells that it can send pixels, but vpnb in Docker must not use them."""
+    project, environ = make_project(tmp_path, COOKBOOK, node=False)
+    _make_empty(project)
+    terminal = Terminal(project, environ)
+    try:
+        # The application asks if the terminal can report its size. The answer is yes.
+        terminal.wait_for("\x1b[?2048$p")
+        terminal.send("\x1b[?2048;2$y")
+        terminal.wait_for("Create the files")
+        time.sleep(0.5)
+        for row in range(14, 30):  # Click on each row, to find the button.
+            terminal.send(f"\x1b[<0;34;{row}M\x1b[<0;34;{row}m")
+        terminal.wait_for("Set only the clouds that you use")
+        # After these requests, the terminal reports the mouse position in a different unit.
+        assert b"\x1b[?2048h" not in terminal.output
+        assert b"\x1b[?1016h" not in terminal.output
+    finally:
+        terminal.close()
 
 
 def test_ssh_uses_the_terminal_and_returns(tmp_path) -> None:
@@ -717,7 +747,4 @@ def test_ssh_uses_the_terminal_and_returns(tmp_path) -> None:
         terminal.pid = 0
         assert os.waitstatus_to_exitcode(status) == 0
     finally:
-        os.close(terminal.fd)
-        if terminal.pid:
-            os.kill(terminal.pid, signal.SIGKILL)
-            os.waitpid(terminal.pid, 0)
+        terminal.close()

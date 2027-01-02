@@ -9,9 +9,17 @@
 
 from __future__ import annotations
 
+import os
+
 
 def run_dashboard() -> None:
     """Show the dashboard until the user quits."""
+    # For smooth scrolling, Textual asks the terminal for the mouse position in
+    # pixels. iTerm2 does not do this correctly, and then the clicks go to the wrong
+    # position. Textual cannot recognize iTerm2 from a Docker container. Textual
+    # reads this variable when Python imports it.
+    os.environ.setdefault("TEXTUAL_SMOOTH_SCROLL", "0")
+
     from vpn_node_builder.core.output import emit_line
     from vpn_node_builder.dashboard.app import Dashboard
 
