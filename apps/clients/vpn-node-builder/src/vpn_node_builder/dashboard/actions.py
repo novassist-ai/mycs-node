@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from vpn_node_builder.cloud.nodes import NodeRecord
+from vpn_node_builder.operations.node_address import address_problem
 
 
 @dataclass(frozen=True)
@@ -78,10 +80,30 @@ _PARTIAL_NODE_ACTIONS = {"plan", "deploy", "error", "reinit", "destroy"}
 EXCLUDED_OPTIONS = {"destroy-all": {"yes"}, "deploy-node": {"use_existing_state"}}
 
 
-def unavailable_reason(action: Action, node: NodeRecord) -> str | None:
+NO_ADDRESS = "the deployment settings have no static IP address and no correct DNS zone"
+
+
+def new_node_problem(clouds: Sequence[str], environ: Mapping[str, str]) -> str | None:
+    """Tell why a new node is not possible in any of ``clouds``, or return None.
+
+    ``clouds`` are the clouds that have credentials. If there are none, the user
+    can still deploy a local VirtualBox node.
+    """
+    if clouds and all(address_problem(cloud, environ) for cloud in clouds):
+        return NO_ADDRESS
+    return None
+
+
+def unavailable_reason(
+    action: Action, node: NodeRecord, environ: Mapping[str, str]
+) -> str | None:
     """Tell why ``node`` cannot do ``action`` now, or return None."""
     if not node.deployed and action.id not in _PARTIAL_NODE_ACTIONS:
         return "the deployment did not succeed"
+    makes_vm = action.id == "rebuild" or (not node.deployed and action.id in {"plan", "deploy"})
+    # A recipe that uses a different node ("node:cookbook:recipe") has no address of its own.
+    if makes_vm and ":" not in node.node_type and address_problem(node.cloud, environ):
+        return NO_ADDRESS
     running = node.state == "running"
     if action.id == "download":
         if node.vpn_type not in {"openvpn", "ipsec"}:

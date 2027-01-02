@@ -105,6 +105,8 @@ IP address each time that it starts. Thus, a new node on these clouds must have 
 
 If you do not set one of these, `deploy-node` stops before it changes the cloud. The zone must be
 in your cloud account. Terraform examines this when it makes the plan.
+In the dashboard, the actions that make a node are gray until you set one of these.
+**Deploy a new node** is available if one of the clouds with credentials has a permanent address.
 
 Azure gives each node a name that does not change. Thus, these settings are optional for Azure.
 

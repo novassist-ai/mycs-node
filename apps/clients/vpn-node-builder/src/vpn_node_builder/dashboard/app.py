@@ -46,7 +46,13 @@ from vpn_node_builder.core.workspace import (
     set_working_dir,
 )
 from vpn_node_builder.dashboard.action_list import ActionList
-from vpn_node_builder.dashboard.actions import ACTIONS, NODE_ACTIONS, unavailable_reason
+from vpn_node_builder.dashboard.actions import (
+    ACTIONS,
+    NODE_ACTIONS,
+    Action,
+    new_node_problem,
+    unavailable_reason,
+)
 from vpn_node_builder.dashboard.dialogs import (
     ChoiceDialog,
     ConfirmDialog,
@@ -70,6 +76,7 @@ from vpn_node_builder.operations import (
 )
 from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
+from vpn_node_builder.operations.node_address import address_problem
 from vpn_node_builder.operations.target import NodeTarget, command_line
 from vpn_node_builder.terraform.backend import state_bucket_name, state_suffix
 
@@ -344,7 +351,28 @@ class Dashboard(App[None]):
 
     @on(DataTable.RowHighlighted, "#nodes")
     def _show_actions(self) -> None:
-        self.actions.show(self._selected_node())
+        self.actions.show(self._selected_node(), self._unavailable_reason)
+
+    def _unavailable_reason(self, action: Action) -> str | None:
+        """Tell why ``action`` is not possible for the selected node or the workspace."""
+        node = self._selected_node()
+        if action in NODE_ACTIONS:
+            return unavailable_reason(action, node, self.environ) if node else None
+        # Without the configuration files, the action offers to make them.
+        if action.id == "new" and self.workspace and _has_control_files(self.workspace.working_dir):
+            enabled = clouds_enabled(self.environ)
+            clouds = [cloud for cloud in configured_clouds(self.environ) if cloud in enabled]
+            return new_node_problem(clouds, self.environ)
+        return None
+
+    def _usable_clouds(self) -> list[str]:
+        """Return the enabled clouds that have credentials, or that need none."""
+        configured = configured_clouds(self.environ)
+        return [
+            cloud
+            for cloud in sorted(clouds_enabled(self.environ))
+            if cloud in configured or cloud not in REQUIRED_CREDENTIALS
+        ]
 
     @on(DataTable.RowSelected, "#nodes")
     def _node_selected(self) -> None:
@@ -368,11 +396,11 @@ class Dashboard(App[None]):
             if node is None:
                 self.notify("Select a node first.", severity="warning")
                 return
-            reason = unavailable_reason(action, node)
-            if reason:
-                self.notify(f"Not possible: {reason}.", severity="warning")
-                return
             arguments = [nodes.target_of(node)]
+        reason = self._unavailable_reason(action)
+        if reason:
+            self.notify(f"Not possible: {reason}.", severity="warning")
+            return
         if action.exclusive and self.busy:
             self.notify("Wait until the operation is complete.", severity="warning")
         elif action.needs_files and not _has_control_files(self.workspace.working_dir):
@@ -437,12 +465,7 @@ class Dashboard(App[None]):
     def _do_new(self) -> None:
         assert self.workspace is not None
         configured = configured_clouds(self.environ)
-        enabled = clouds_enabled(self.environ)
-        usable = [
-            cloud
-            for cloud in sorted(enabled)
-            if cloud in configured or cloud not in REQUIRED_CREDENTIALS
-        ]
+        usable = self._usable_clouds()
         root = self.workspace.template_dir
         recipes = {
             name: [cloud for cloud in list_child_dirs(root / name) if cloud in usable]
@@ -454,6 +477,7 @@ class Dashboard(App[None]):
             clouds=usable,
             clouds_with_regions=clouds_with_regions(self.environ),
             clouds_without_credentials=[c for c in REQUIRED_CREDENTIALS if c not in configured],
+            clouds_without_address=frozenset(c for c in usable if address_problem(c, self.environ)),
             existing=frozenset(self.table.records),
             regions_of=regions.regions_of,
         )

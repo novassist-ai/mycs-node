@@ -9,11 +9,13 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import MouseDown
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Collapsible, Input, Label, Select, Static
 
 from vpn_node_builder.core.errors import error_text
 from vpn_node_builder.core.output import capture_output
+from vpn_node_builder.dashboard.actions import NO_ADDRESS
 from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.operations.target import NodeTarget
 
@@ -76,6 +78,19 @@ class Dialog[Result](ModalScreen[Result | None]):
         )
         free = self.size.height - box.gutter.height - form.styles.margin.height - others
         form.styles.max_height = max(free, 1)
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        """Close an open list when the user clicks outside it.
+
+        Textual does this only for a click on a widget that can have the focus.
+        """
+        opened = self.focused
+        if (
+            opened
+            and isinstance(opened.parent, Select)
+            and not opened.region.contains_point(event.screen_offset)
+        ):
+            opened.parent.focus()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -206,6 +221,8 @@ class DeployChoices:
     clouds: list[str]
     clouds_with_regions: frozenset[str]
     clouds_without_credentials: list[str]
+    # Clouds where the address of a new node would change.
+    clouds_without_address: frozenset[str]
     existing: frozenset[NodeTarget]
     regions_of: Callable[[str], list[str]]
 
@@ -323,10 +340,25 @@ class DeployDialog(Dialog[DeployRequest]):
     def _update(self) -> None:
         """Show the direct command, and permit the buttons when it is complete."""
         request = self._request(show=False)
+        if request and self._has_no_address(request.target):
+            self._show_command(f"Not possible: {NO_ADDRESS}.", possible=False)
+        elif request:
+            self._show_command(f"Command: {request.command(debug=self._debug)}", possible=True)
+        else:
+            self._show_command("Command: (select the values above)", possible=False)
+
+    def _has_no_address(self, target: NodeTarget) -> bool:
+        # A recipe that uses a different node has no address of its own.
+        return (
+            self._choices is not None
+            and ":" not in target.node_type
+            and target.cloud in self._choices.clouds_without_address
+        )
+
+    def _show_command(self, text: str, *, possible: bool) -> None:
         for name in ("plan", "deploy"):
-            self.query_one(f"#{name}", Button).disabled = request is None
-        text = request.command(debug=self._debug) if request else "(select the values above)"
-        self.query_one("#command", Static).update(f"Command: {text}")
+            self.query_one(f"#{name}", Button).disabled = not possible
+        self.query_one("#command", Static).update(text)
 
     @on(Checkbox.Changed)
     @on(Input.Changed, "#other")

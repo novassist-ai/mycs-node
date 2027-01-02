@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from rich.text import Text
 from textual.events import MouseMove
 from textual.widgets import OptionList
@@ -10,8 +12,8 @@ from textual.widgets.option_list import Option
 from vpn_node_builder.cloud.nodes import NodeRecord
 from vpn_node_builder.dashboard.actions import (
     WORKSPACE_ACTIONS,
+    Action,
     node_actions,
-    unavailable_reason,
 )
 from vpn_node_builder.operations.nodes import target_of
 
@@ -28,22 +30,28 @@ class ActionList(OptionList):
         self.border_title = "Actions"
         self._reasons: dict[int, str] = {}  # The line number, and why it is gray.
 
-    def show(self, node: NodeRecord | None) -> None:
-        """Show the actions. Keep the selected action if it is still possible."""
+    def show(self, node: NodeRecord | None, reason_of: Callable[[Action], str | None]) -> None:
+        """Show the actions. Keep the selected action if it is still possible.
+
+        ``reason_of`` tells why an action is not possible, or returns None.
+        """
         options: list[Option] = []
         self._reasons.clear()
+
+        def add(action: Action, name: str) -> None:
+            reason = reason_of(action)
+            if reason:
+                self._reasons[len(options)] = f"Not possible: {reason}."
+            options.append(Option(f"  {name}", id=action.id, disabled=bool(reason)))
+
         if node:
             options.append(_heading(target_of(node).label))
             for action in node_actions(node):
-                reason = unavailable_reason(action, node)
-                name = action.label
-                if action.id == "deploy" and not node.deployed:
-                    name = "Deploy again"
-                if reason:
-                    self._reasons[len(options)] = f"Not possible: {reason}."
-                options.append(Option(f"  {name}", id=action.id, disabled=bool(reason)))
+                again = action.id == "deploy" and not node.deployed
+                add(action, "Deploy again" if again else action.label)
         options.append(_heading("Workspace"))
-        options += [Option(f"  {action.label}", id=action.id) for action in WORKSPACE_ACTIONS]
+        for action in WORKSPACE_ACTIONS:
+            add(action, action.label)
 
         old = self.highlighted_option
         self.set_options(options)

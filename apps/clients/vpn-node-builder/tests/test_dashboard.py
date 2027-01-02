@@ -20,6 +20,7 @@ from typer.main import get_command
 
 from tests.fake_tools import make_project
 from vpn_node_builder.cli import app as cli
+from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS
 from vpn_node_builder.dashboard.actions import (
     ACTIONS,
     EXCLUDED_OPTIONS,
@@ -443,6 +444,132 @@ def test_deploy_form_for_a_new_node(tmp_path, monkeypatch) -> None:
         dialog.query_one("#deploy", Button).press()
         await s.until(lambda: len(s.app.table.records) == 2)
         await s.ready()
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def _remove_address(project: Path) -> None:
+    (project / "build-vars.sh").write_text("export TF_VAR_vpn_type=ipsec\n")
+
+
+def _disabled(s: Session) -> set[str]:
+    return {o.id for o in s.app.actions.options if o.id and o.disabled}
+
+
+def test_a_new_node_needs_a_permanent_address(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert {"new", "rebuild"} <= _disabled(s)
+        # A node that exists can still change.
+        assert not {"plan", "deploy", "upgrade"} & _disabled(s)
+        await s.pilot.press("n")
+        await s.pilot.pause()
+        assert not isinstance(s.app.screen, DeployDialog)
+
+        # The actions are available as soon as the settings are correct.
+        await s.pilot.press("v")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        dialog.query_one("#TF_VAR_attach_dns_zone", Select).value = "true"
+        dialog.query_one("#TF_VAR_aws_dns_zone", Input).value = "example.com"
+        dialog.query_one("#save", Button).press()
+        await s.pilot.pause()
+        await s.ready()
+        assert not {"new", "rebuild"} & _disabled(s)
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=_remove_address)
+
+
+def test_a_failed_deployment_needs_a_permanent_address(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert _disabled(s) == {"new", "plan", "deploy"}
+
+    def prepare(project: Path) -> None:
+        _remove_address(project)
+        run_dir = project / ".workspace/run/sandbox/aws/us-east-1"
+        (run_dir / "output.json").unlink()
+        (run_dir / "apply.log").write_text("Error: no quota")
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=prepare)
+
+
+def test_deploy_form_refuses_a_cloud_without_a_permanent_address(tmp_path, monkeypatch) -> None:
+    """Azure needs no address settings, so the form opens, but AWS is not possible."""
+
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert "new" not in _disabled(s)
+        await s.pilot.press("n")
+        await s.pilot.pause()
+        form = s.app.screen
+        form.query_one("#cloud", Select).value = "aws"
+        region = form.query_one("#region", Select)
+        await s.pilot.pause()  # The form reads the regions again.
+        await s.until(lambda: not region.disabled)
+        region.value = "eu-west-1"
+        await s.pilot.pause()
+        command = form.query_one("#command", Static)
+        assert str(command.content).startswith("Not possible: the deployment settings have no")
+        assert form.query_one("#deploy", Button).disabled
+        assert form.query_one("#plan", Button).disabled
+        # A recipe that uses a different node has no address of its own.
+        form.query_one("#type", Select).value = "Other (node:cookbook:recipe)"
+        await s.pilot.pause()
+        form.query_one("#other", Input).value = "sandbox:book:app"
+        form.query_one("#cloud", Select).value = "aws"
+        await s.pilot.pause()
+        await s.until(lambda: not region.disabled)
+        region.value = "eu-west-1"
+        await s.pilot.pause()
+        assert str(command.content).startswith("Command: vpnb")
+        assert not form.query_one("#deploy", Button).disabled
+
+    def prepare(project: Path) -> None:
+        _remove_address(project)
+        with (project / "cloud-creds.sh").open("a") as creds:
+            creds.writelines(f"export {name}=x\n" for name in REQUIRED_CREDENTIALS["azure"])
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=prepare)
+
+
+def test_a_click_outside_an_open_list_closes_it(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("n")
+        await s.pilot.pause()
+        form = s.app.screen
+        region = form.query_one("#region", Select)
+        await s.until(lambda: not region.disabled)
+        node_type = form.query_one("#type", Select)
+        for target, offset in (
+            (".heading", (1, 0)),  # A text in the dialog.
+            (None, (0, 0)),  # The area around the dialog.
+            ("#region", (5, 1)),  # A different list.
+            ("#type", (5, 1)),  # The list itself.
+        ):
+            await s.pilot.click("#type")
+            await s.pilot.pause()
+            assert node_type.expanded
+            await s.pilot.mouse_down(target, offset=offset)
+            await s.pilot.pause(0.1)  # A user does not release the button immediately.
+            await s.pilot.mouse_up(target, offset=offset)
+            await s.pilot.pause()
+            assert not node_type.expanded
+            assert s.app.screen is form
+            if region.expanded:
+                await s.pilot.press("escape")
+                await s.pilot.pause()
+
+        # A click in the list must still select a value.
+        await s.pilot.click("#type")
+        await s.pilot.pause()
+        overlay = node_type.query_one("SelectOverlay")
+        last = len(node_type._options) - 1
+        await s.pilot.click(overlay, offset=(5, overlay.region.height - 2))
+        await s.pilot.pause()
+        assert not node_type.expanded
+        assert node_type.value == node_type._options[last][1]
 
     dashboard_test(tmp_path, monkeypatch, steps)
 
