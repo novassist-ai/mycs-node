@@ -1,0 +1,210 @@
+"""The settings in ``cloud-creds.sh`` and ``build-vars.sh`` that the user can change."""
+
+from __future__ import annotations
+
+import re
+import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from vpn_node_builder.cloud.nodes import find_run_dirs
+from vpn_node_builder.core.control_files import write_exports
+from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS, missing_credentials
+from vpn_node_builder.core.environment import (
+    BUILD_VARS_FILENAME,
+    CLOUD_CREDS_FILENAME,
+    parse_shell_exports,
+)
+from vpn_node_builder.core.errors import VpnNodeBuilderError
+from vpn_node_builder.core.vpn_type import SUPPORTED_VPN_TYPES, VPN_TYPE_VAR
+from vpn_node_builder.core.workspace import WorkspaceContext
+from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV
+
+_NUMBER = r"[0-9]+"
+_DOMAIN = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]"
+_VPN_USER = r"[a-zA-Z][-a-zA-Z0-9]*\|[^|,]+"
+_YES_NO = ("yes", "no")
+_TRUE_FALSE = ("true", "false")
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One variable. ``default`` is the value of the recipes when it is not set."""
+
+    name: str
+    label: str
+    default: str = ""
+    choices: tuple[str, ...] = ()
+    # A regular expression for the full value.
+    pattern: str = ""
+    secret: bool = False
+
+
+@dataclass(frozen=True)
+class SettingGroup:
+    title: str
+    settings: tuple[Setting, ...]
+    hint: str = ""
+    # True for settings that most users do not change.
+    advanced: bool = False
+
+
+CREDENTIALS = (
+    SettingGroup(
+        "AWS",
+        (
+            Setting("AWS_ACCESS_KEY", "Access key"),
+            Setting("AWS_SECRET_KEY", "Secret key", secret=True),
+        ),
+    ),
+    SettingGroup(
+        "Google",
+        (
+            Setting("GOOGLE_PROJECT", "Project ID"),
+            Setting("GOOGLE_CREDENTIALS", "Key file"),
+        ),
+        hint="Put the key file in the project directory, and type its name.",
+    ),
+    SettingGroup(
+        "Azure",
+        (
+            Setting("ARM_SUBSCRIPTION_ID", "Subscription ID"),
+            Setting("ARM_TENANT_ID", "Tenant ID"),
+            Setting("ARM_CLIENT_ID", "Client ID"),
+            Setting("ARM_CLIENT_SECRET", "Client secret", secret=True),
+        ),
+    ),
+)
+
+DEPLOYMENT_SETTINGS = (
+    SettingGroup(
+        "VPN",
+        (
+            Setting(VPN_TYPE_VAR, "VPN type", "ipsec", choices=SUPPORTED_VPN_TYPES),
+            Setting("TF_VAR_vpn_users", "VPN users", pattern=f"{_VPN_USER}(,{_VPN_USER})*"),
+            Setting("TF_VAR_mask_vpn_traffic", "Hide OpenVPN traffic", "no", choices=_YES_NO),
+            Setting("TF_VAR_idle_shutdown_time", "Idle minutes to stop", "10", pattern=_NUMBER),
+        ),
+        hint="VPN users: name|password,name|password. Change the example passwords.",
+    ),
+    SettingGroup(
+        "DNS",
+        (
+            Setting("TF_VAR_attach_dns_zone", "Use a DNS zone", "false", choices=_TRUE_FALSE),
+            Setting("TF_VAR_certify_bastion", "Let's Encrypt", "false", choices=_TRUE_FALSE),
+            Setting("TF_VAR_aws_dns_zone", "AWS zone", pattern=_DOMAIN),
+            Setting("TF_VAR_google_dns_zone", "Google zone", pattern=_DOMAIN),
+            Setting("TF_VAR_google_dns_managed_zone_name", "Google managed zone"),
+            Setting("TF_VAR_azure_dns_zone", "Azure zone", pattern=_DOMAIN),
+            Setting("TF_VAR_azure_dns_zone_resource_group", "Azure resource group"),
+        ),
+        hint="A Let's Encrypt certificate needs a DNS zone.",
+    ),
+    SettingGroup(
+        "Self-signed certificate",
+        (
+            Setting("TF_VAR_company_name", "Company", "NovAssist, Inc."),
+            Setting("TF_VAR_organization_name", "Organization", "My Cloud Space"),
+            Setting("TF_VAR_locality", "City", "Home"),
+            Setting("TF_VAR_province", "State or province", "Cloud"),
+            Setting("TF_VAR_country", "Country code", "US", pattern="[A-Z]{2}"),
+        ),
+        advanced=True,
+    ),
+    SettingGroup(
+        "Ports and VM",
+        (
+            Setting("TF_VAR_ovpn_protocol", "OpenVPN protocol", "udp", choices=("udp", "tcp")),
+            Setting("TF_VAR_ovpn_service_port", "OpenVPN port", "4495", pattern=_NUMBER),
+            Setting("TF_VAR_tunnel_vpn_port_start", "First tunnel port", "4496", pattern=_NUMBER),
+            Setting("TF_VAR_tunnel_vpn_port_end", "Last tunnel port", "5596", pattern=_NUMBER),
+            Setting("TF_VAR_bastion_admin_api_port", "HTTPS port", "443", pattern=_NUMBER),
+            Setting("TF_VAR_bastion_admin_ssh_port", "SSH port", "22", pattern=_NUMBER),
+            Setting("TF_VAR_bastion_instance_type", "VM size"),
+        ),
+        hint="Each cloud has its own VM sizes. Set a size only if you use one cloud.",
+        advanced=True,
+    ),
+)
+
+
+def deployment_settings(workspace: WorkspaceContext) -> tuple[SettingGroup, ...]:
+    """Return the known settings, and the other variables of ``build-vars.sh``."""
+    known = {setting.name for group in DEPLOYMENT_SETTINGS for setting in group.settings}
+    # vpnb makes the name itself. The credentials dialog sets the suffix.
+    known |= {"TF_VAR_name", STATE_SUFFIX_ENV}
+    text = (workspace.working_dir / BUILD_VARS_FILENAME).read_text(encoding="utf-8")
+    others = tuple(Setting(name, name) for name in parse_shell_exports(text) if name not in known)
+    if not others:
+        return DEPLOYMENT_SETTINGS
+    group = SettingGroup(f"Other variables in {BUILD_VARS_FILENAME}", others, advanced=True)
+    return (*DEPLOYMENT_SETTINGS, group)
+
+
+def invalid_settings(
+    groups: tuple[SettingGroup, ...], changes: Mapping[str, str]
+) -> list[str]:
+    """Return the labels of the new values that are not correct."""
+    return [
+        setting.label
+        for group in groups
+        for setting in group.settings
+        if setting.pattern
+        and changes.get(setting.name)
+        and not re.fullmatch(setting.pattern, changes[setting.name])
+    ]
+
+
+def save_deployment_settings(workspace: WorkspaceContext, changes: Mapping[str, str]) -> None:
+    """Write the new values to ``build-vars.sh``. An empty value selects the default."""
+    invalid = invalid_settings(deployment_settings(workspace), changes)
+    if invalid:
+        raise VpnNodeBuilderError(f"These values are not correct: {', '.join(invalid)}.")
+    _write_build_vars(workspace, {name: value or None for name, value in changes.items()})
+
+
+def save_credentials(
+    workspace: WorkspaceContext,
+    values: Mapping[str, str],
+    changes: Mapping[str, str],
+    *,
+    unique_bucket: bool,
+) -> None:
+    """Write the new credentials, and set or remove the suffix of the state storage.
+
+    ``values`` are all credentials, with the changes.
+    """
+    for cloud, required in REQUIRED_CREDENTIALS.items():
+        missing = missing_credentials(cloud, dict(values))
+        if missing and len(missing) < len(required):
+            raise VpnNodeBuilderError(f"Set all values of {cloud}, or none: {', '.join(missing)}.")
+    changes = dict(changes)
+    key_file = changes.get("GOOGLE_CREDENTIALS")
+    if key_file:
+        # Terraform runs in a different directory, and thus needs the full path.
+        path = workspace.working_dir / Path(key_file).expanduser()
+        if not path.is_file():
+            raise VpnNodeBuilderError(
+                f"There is no Google key file at {path}. Put the file in the project directory."
+            )
+        changes["GOOGLE_CREDENTIALS"] = str(path)
+
+    if unique_bucket != bool(values.get(STATE_SUFFIX_ENV)):
+        if not can_change_bucket(workspace):
+            raise VpnNodeBuilderError("Destroy all nodes before you change the bucket name.")
+        suffix = secrets.token_hex(3) if unique_bucket else None
+        _write_build_vars(workspace, {STATE_SUFFIX_ENV: suffix})
+    write_exports(workspace.working_dir / CLOUD_CREDS_FILENAME, changes)
+
+
+def can_change_bucket(workspace: WorkspaceContext) -> bool:
+    """False when there are nodes, because vpnb would not find their state."""
+    return not find_run_dirs(workspace.workspace_root)
+
+
+def _write_build_vars(workspace: WorkspaceContext, values: Mapping[str, str | None]) -> None:
+    directory = workspace.working_dir
+    write_exports(
+        directory / BUILD_VARS_FILENAME, values, sources=(directory / CLOUD_CREDS_FILENAME,)
+    )

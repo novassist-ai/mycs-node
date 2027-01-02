@@ -74,10 +74,13 @@ def find_run_dirs(workspace_root: Path) -> list[Path]:
         for pattern in (f"*/*/{name}", f"*/*/*/{name}")
         for path in workspace_root.glob(pattern)
     }
-    return sorted(path for path in found if (path / OUTPUT_FILENAME).is_file() or _is_partial(path))
+    return sorted(path for path in found if has_node(path))
 
 
-def _is_partial(run_dir: Path) -> bool:
+def has_node(run_dir: Path) -> bool:
+    """True if the directory has a node that is deployed or partly deployed."""
+    if (run_dir / OUTPUT_FILENAME).is_file():
+        return True
     log = read_apply_log(run_dir)
     return log is not None and not log.destroyed
 

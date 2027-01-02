@@ -62,6 +62,8 @@ The two files are bash scripts. `vpnb` runs them with bash and reads the
 variables. The files contain passwords and credentials. **Do not put them in a
 git repository.**
 
+You can change the files with a text editor or in the [dashboard](#settings).
+
 ### `cloud-creds.sh`
 
 Set the variables only for the clouds that you use.
@@ -116,6 +118,23 @@ To use a different name, set `VPNB_WORKSPACE_NAME`.
 > **Caution:** Do not change the workspace name after you deploy a node. `vpnb`
 > cannot find the state of the node with a different name.
 
+### State storage
+
+Terraform keeps the state of the nodes in your cloud account. `vpnb` makes the storage at the
+first deployment in a region:
+
+| Cloud | Name |
+|-------|------|
+| AWS, Google | Bucket `vpnb-<workspace>-<region>` |
+| Azure | Storage account `vpnb<workspace><region>`, with a maximum of 24 characters |
+
+These names must be unique for all customers of the cloud. If a different customer uses the
+name, the deployment fails. Then select **Add a unique ending to the bucket name** in the
+[cloud credentials](#settings). This sets `VPNB_STATE_SUFFIX` in `build-vars.sh`, and the name
+becomes, for example, `vpnb-my-nodes-us-east-1-3fa9c1`.
+
+You can change this only while the workspace has no nodes.
+
 ## Dashboard
 
 To open the dashboard, run `vpnb` with no command in your project directory:
@@ -141,6 +160,8 @@ Use the Tab key, the arrow keys and Enter, or the mouse. These keys are also ava
 | `p` | Shows the plan for the selected node |
 | `d` | Opens the deploy options for the selected node |
 | `s` | Connects to the selected node with SSH |
+| `c` | Opens the cloud credentials |
+| `v` | Opens the deployment settings |
 | `r` | Reads the node status again |
 | `f` | Pauses or continues the automatic scroll of the output |
 | `z` | Hides or shows the actions, for a wide output |
@@ -157,6 +178,18 @@ After a plan, a line below the output asks if you want to deploy it. You can rea
 before you answer. The deploy calculates the changes again. Thus, if the cloud changed after
 the plan, the deploy can do other changes. To rebuild or destroy a node, you must type the name of its region. To
 destroy all nodes, you must type the workspace name.
+
+### Settings
+
+- **Cloud credentials** changes `cloud-creds.sh`. In a new project, the dashboard opens it
+  automatically. For Google, put the key file in the project directory and type its name.
+- **Deployment settings** changes `build-vars.sh`. An empty value selects the default. A node
+  that exists changes only when you deploy it. Show its plan first, because some changes
+  replace the VM.
+
+`vpnb` changes only the lines of the values that you change. It keeps your comments and all
+other lines. If it cannot change a line, for example a value with more than one line, it shows
+an error and does not change the file.
 
 ### Failed deployments
 

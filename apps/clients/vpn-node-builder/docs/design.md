@@ -45,6 +45,10 @@ directory, its variables and its cloud session. Start a new operation with
 The dashboard runs each operation in a thread, and only one can run at a time. A different
 thread reads the node status. Only the main thread can change the screen.
 
+To add a setting of `build-vars.sh` to the dashboard, add it to `operations/settings.py`.
+`core/control_files.py` writes the two configuration files. It tests the new text with bash
+before it changes a file.
+
 To add a command or an option:
 
 1. Write the operation in `operations`.
@@ -107,9 +111,13 @@ Nodes of different types in one region use the same storage.
 | Item | Name |
 |------|------|
 | Node | `<workspace>-<cloud>-<region>` |
-| S3 or Google bucket | `vpnb-<workspace>-<region>` |
-| Azure storage account | `vpnb<workspace><region>`, with a maximum of 24 characters |
+| S3 or Google bucket | `vpnb-<workspace>-<region>[-<suffix>]` |
+| Azure storage account | `vpnb<workspace><region>[<suffix>]`, with a maximum of 24 characters |
 | State key | `<node_type>` |
+
+`VPNB_STATE_SUFFIX` in `build-vars.sh` is the optional suffix. It must not change while there
+are nodes: `deploy-node`, `reinit-node` and `destroy-node` stop if the storage of a node would
+change.
 
 `vpnb` makes the node name. It ignores a `TF_VAR_name` value in `build-vars.sh`.
 

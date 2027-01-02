@@ -4,6 +4,7 @@
 - ``actions``: the actions, and the command that each action matches.
 - ``node_table``, ``action_list``, ``output_pane``: the three parts of the screen.
 - ``dialogs``: the questions and the deploy options.
+- ``settings_dialogs``: the cloud credentials and the deployment settings.
 """
 
 from __future__ import annotations

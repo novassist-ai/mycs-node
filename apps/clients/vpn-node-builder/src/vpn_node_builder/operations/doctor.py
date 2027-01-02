@@ -40,6 +40,8 @@ from vpn_node_builder.terraform.backend import (
     CLOUD_BACKEND,
     azure_container_name,
     probe_state_storage,
+    state_bucket_name,
+    state_suffix,
 )
 
 # Shared label column for nested ``- key: value`` lines (includes the colon).
@@ -206,10 +208,11 @@ def doctor() -> None:
 
     # --- derived names ---
     _section("state storage (derived, region-bound)")
-    _item("s3 / gcs bucket", f"vpnb-{folder}-<region>")
+    _item("s3 / gcs bucket", state_bucket_name(folder, "<region>", environ))
     _item(
         "azure",
-        f"account vpnb{folder}<region>, container {azure_container_name(folder)}",
+        f"account vpnb{folder}<region>{state_suffix(environ)}, "
+        f"container {azure_container_name(folder)}",
     )
 
     _section("vpn vpc names (derived)")

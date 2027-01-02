@@ -54,10 +54,21 @@ from vpn_node_builder.dashboard.dialogs import (
 )
 from vpn_node_builder.dashboard.node_table import NodeTable
 from vpn_node_builder.dashboard.output_pane import OutputPane
-from vpn_node_builder.operations import destroy, doctor, init, nodes, regions, tunnel, vpn_config
+from vpn_node_builder.dashboard.settings_dialogs import CredentialsDialog, SettingsDialog
+from vpn_node_builder.operations import (
+    destroy,
+    doctor,
+    init,
+    nodes,
+    regions,
+    settings,
+    tunnel,
+    vpn_config,
+)
 from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.operations.deploy import DeployRequest, deploy
 from vpn_node_builder.operations.target import NodeTarget, command_line
+from vpn_node_builder.terraform.backend import STATE_SUFFIX_ENV, state_bucket_name, state_suffix
 
 
 @contextmanager
@@ -85,13 +96,15 @@ class Dashboard(App[None]):
     CSS_PATH = "dashboard.tcss"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
-        Binding("n", "start('new')", "New node"),
+        Binding("n", "start('new')", "New"),
         Binding("p", "start('plan')", "Plan"),
         Binding("d", "start('deploy')", "Deploy"),
         Binding("s", "start('ssh')", "SSH"),
+        Binding("c", "start('credentials')", "Credentials"),
+        Binding("v", "start('settings')", "Settings"),
         Binding("r", "start('refresh')", "Refresh"),
         Binding("f", "auto_scroll", "Auto-scroll"),
-        Binding("z", "wide", "Wide output"),
+        Binding("z", "wide", "Wide"),
         Binding("t", "trace", "Trace"),
         Binding("q", "quit", "Quit"),
     ]
@@ -106,6 +119,7 @@ class Dashboard(App[None]):
         self.last_result = ""
         self._refreshing = False
         self._refresh_again = False
+        self._credentials_offered = False
         self._planned: DeployRequest | None = None  # The plan that waits for an approval.
 
     def compose(self) -> ComposeResult:
@@ -196,6 +210,57 @@ class Dashboard(App[None]):
             lambda yes: self._do_init() if yes else None,
         )
 
+    def _offer_credentials(self) -> None:
+        """Ask one time for the credentials of a new project."""
+        assert self.workspace is not None
+        is_new = not configured_clouds(self.environ) and not self.table.records
+        # Do not open the dialog over a different dialog or during an operation.
+        is_idle = not self.busy and len(self.screen_stack) == 1
+        has_files = _has_control_files(self.workspace.working_dir)
+        if is_new and is_idle and has_files and not self._credentials_offered:
+            self._credentials_offered = True
+            self._do_credentials()
+
+    def _do_credentials(self) -> None:
+        workspace = self.workspace
+        assert workspace is not None
+        environ = load_soft_environ(workspace.working_dir)
+        names = [setting.name for group in settings.CREDENTIALS for setting in group.settings]
+
+        def save(changes: dict[str, str], unique_bucket: bool) -> None:
+            values = {name: environ.get(name, "") for name in (*names, STATE_SUFFIX_ENV)}
+            settings.save_credentials(
+                workspace, values | changes, changes, unique_bucket=unique_bucket
+            )
+
+        dialog = CredentialsDialog(
+            settings.CREDENTIALS,
+            environ,
+            save,
+            bucket=state_bucket_name(deployment_folder(workspace, environ), "<region>", environ),
+            unique=bool(state_suffix(environ)),
+            can_change=settings.can_change_bucket(workspace),
+        )
+        self.push_screen(dialog, self._settings_closed)
+
+    def _do_settings(self) -> None:
+        workspace = self.workspace
+        assert workspace is not None
+        dialog = SettingsDialog(
+            "Deployment settings",
+            "vpnb writes the values to build-vars.sh. A node that exists changes only when you "
+            "deploy it. Show its plan first, because some changes replace the VM.",
+            settings.deployment_settings(workspace),
+            load_soft_environ(workspace.working_dir),
+            lambda changes: settings.save_deployment_settings(workspace, changes),
+        )
+        self.push_screen(dialog, self._settings_closed)
+
+    def _settings_closed(self, saved: bool | None) -> None:
+        if saved:
+            self.notify("The settings are saved.")
+            self.refresh_nodes()
+
     def _show_title(self) -> None:
         name = deployment_folder(self.workspace, self.environ) if self.workspace else "-"
         clouds = ", ".join(configured_clouds(self.environ)) or "no credentials"
@@ -261,6 +326,8 @@ class Dashboard(App[None]):
         if self._refresh_again:
             self._refresh_again = False
             self.refresh_nodes()
+        else:
+            self._offer_credentials()
 
     def _selected_node(self) -> NodeRecord | None:
         target = self.table.selected

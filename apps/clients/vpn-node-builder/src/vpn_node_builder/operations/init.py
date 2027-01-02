@@ -26,6 +26,6 @@ def init() -> None:
         emit("\n[dim]Nothing to do — control files already present.[/dim]")
     else:
         emit(
-            "\n[green]Edit the new files with your cloud credentials and "
+            "\n[green]Edit the new files, or use the dashboard, to set your cloud credentials and "
             "deployment settings before running deploy commands.[/green]"
         )

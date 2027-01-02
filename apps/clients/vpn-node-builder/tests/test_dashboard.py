@@ -26,6 +26,7 @@ from vpn_node_builder.dashboard.actions import (
 )
 from vpn_node_builder.dashboard.app import Dashboard
 from vpn_node_builder.dashboard.dialogs import ConfirmDialog, DeployDialog, MessageDialog
+from vpn_node_builder.dashboard.settings_dialogs import CredentialsDialog, SettingsDialog
 from vpn_node_builder.operations.target import NodeTarget
 
 COOKBOOK = Path(__file__).resolve().parents[4] / "cloud" / "cookbook"
@@ -92,7 +93,8 @@ def test_each_command_and_option_is_in_the_dashboard() -> None:
     offered: dict[str, set[str]] = {}
     for action in ACTIONS.values():
         assert hasattr(Dashboard, f"_do_{action.id}")
-        offered.setdefault(action.command, set()).update(action.options)
+        if action.command:
+            offered.setdefault(action.command, set()).update(action.options)
     # The node comes from the table or the form. The "t" key sets debug.
     common = {"node_type", "cloud", "region", "debug"}
     commands = get_command(cli).commands
@@ -501,8 +503,22 @@ def test_a_new_directory_changes_only_after_a_yes(tmp_path, monkeypatch, accept:
         assert list(s.project.iterdir()) == []
         await s.pilot.click("#yes" if accept else "#cancel")
         if accept:
-            await s.until(lambda: (s.project / "build-vars.sh").exists())
+            await s.until(lambda: isinstance(s.app.screen, CredentialsDialog))
+            s.app.screen.query_one("#AWS_ACCESS_KEY", Input).value = "new key"
+            s.app.screen.query_one("#save", Button).press()
+            await s.pilot.pause()
+            assert "aws" in str(s.app.screen.query_one("#problem", Static).content)
+            s.app.screen.query_one("#AWS_SECRET_KEY", Input).value = "it's $ecret"
+            s.app.screen.query_one("#unique", Checkbox).value = True
+            s.app.screen.query_one("#save", Button).press()
+            await s.until(lambda: "clouds: aws" in str(s.app.query_one("#title", Static).content))
             await s.ready()
+            creds = (s.project / "cloud-creds.sh").read_text()
+            assert "export AWS_ACCESS_KEY='new key'\n" in creds
+            assert "# Azure IaaS credentials for Terraform" in creds
+            assert s.app.environ["AWS_SECRET_KEY"] == "it's $ecret"
+            assert len(s.app.environ["VPNB_STATE_SUFFIX"]) == 6
+            assert "ecret" not in s.text()
         else:
             await s.pilot.pause()
             assert list(s.project.iterdir()) == []
@@ -512,6 +528,61 @@ def test_a_new_directory_changes_only_after_a_yes(tmp_path, monkeypatch, accept:
             path.unlink()
 
     dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=empty)
+
+
+def test_credentials_dialog_for_a_project_with_nodes(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("c")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        assert isinstance(dialog, CredentialsDialog)
+        assert dialog.query_one("#AWS_ACCESS_KEY", Input).value == "a"
+        assert dialog.query_one("#AWS_SECRET_KEY", Input).password
+        # A different bucket would lose the state of the node.
+        assert dialog.query_one("#unique", Checkbox).disabled
+        before = (s.project / "cloud-creds.sh").read_text()
+        await s.pilot.press("escape")
+        assert (s.project / "cloud-creds.sh").read_text() == before
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_settings_dialog_changes_build_vars(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("v")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        assert isinstance(dialog, SettingsDialog)
+        assert dialog.query_one("#MY_OWN", Input).value == "my-nodes"
+        dialog.query_one("#TF_VAR_vpn_type", Select).value = "ovpn"
+        idle = dialog.query_one("#TF_VAR_idle_shutdown_time", Input)
+        idle.value = "soon"
+        dialog.query_one("#save", Button).press()
+        await s.pilot.pause()
+        assert "Idle minutes" in str(dialog.query_one("#problem", Static).content)
+        idle.value = ""
+        dialog.query_one("#save", Button).press()
+        await s.pilot.pause()
+        await s.ready()
+        assert s.app.screen is not dialog
+        assert (s.project / "build-vars.sh").read_text() == (
+            "# My file\n"
+            "export TF_VAR_vpn_type=ovpn\n"
+            "#export TF_VAR_idle_shutdown_time=60\n"
+            'export MY_OWN="$VPNB_WORKSPACE_NAME"\n'
+        )
+
+    def prepare(project: Path) -> None:
+        (project / "build-vars.sh").write_text(
+            "# My file\n"
+            "export TF_VAR_vpn_type=ipsec\n"
+            "export TF_VAR_idle_shutdown_time=60\n"
+            'export MY_OWN="$VPNB_WORKSPACE_NAME"\n'
+        )
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=prepare)
 
 
 def test_eula_dialog(tmp_path, monkeypatch) -> None:

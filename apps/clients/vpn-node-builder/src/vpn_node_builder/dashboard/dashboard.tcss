@@ -24,3 +24,16 @@ Dialog { align: center middle; }
 .dialog .buttons { height: auto; margin-top: 1; }
 .dialog .buttons Button { margin-right: 2; }
 .dialog #command { margin-top: 1; color: $text-accent; }
+.dialog .heading { text-style: bold; }
+.dialog.settings { height: 95%; max-height: 38; }
+.dialog VerticalScroll { height: 1fr; margin-top: 1; }
+.dialog VerticalScroll .heading { margin-top: 1; }
+.dialog .setting { height: 1; }
+.dialog .setting Label { width: 26; }
+.dialog .setting Input, .dialog .setting Select { width: 1fr; }
+.dialog .setting Input { background: $panel; }
+.dialog .setting Input:focus { background: $primary-muted; }
+.dialog #problem { color: $text-error; }
+/* Textual shows a dark "X" in an empty checkbox. Show it only when the box is checked. */
+.dialog Checkbox > .toggle--button { color: $panel; background: $panel; }
+.dialog Checkbox.-on > .toggle--button { color: $text-success; background: $panel; }

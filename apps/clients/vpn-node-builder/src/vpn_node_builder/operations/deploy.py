@@ -136,6 +136,7 @@ def _load_inputs(deployment: Deployment, *, show_values: bool) -> None:
 
 def _init_if_necessary(deployment: Deployment, request: DeployRequest) -> None:
     """Initialize Terraform if the user asks for it, or if its files are not correct."""
+    storage_changed = deployment.state_storage_changed()
     if request.clean:
         debug_step("clean terraform workspace context")
         for path in deployment.run_dir.glob(".terraform*"):
@@ -147,6 +148,7 @@ def _init_if_necessary(deployment: Deployment, request: DeployRequest) -> None:
     tf_dir = deployment.run_dir / ".terraform"
     if (
         request.init
+        or storage_changed
         or not tf_dir.exists()
         or has_remote_modules(tf_dir)
         or has_other_providers(deployment.recipe.template_dir, tf_dir)

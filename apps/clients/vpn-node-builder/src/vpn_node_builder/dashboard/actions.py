@@ -13,7 +13,8 @@ class Action:
 
     ``Dashboard._do_<id>`` does the action. ``options`` are the names of the
     command options that the action can set. The node, and the trace output
-    (``t`` key), apply to all actions.
+    (``t`` key), apply to all actions. ``command`` is empty for an action that
+    changes a file, because a user can edit the file without vpnb.
     """
 
     id: str
@@ -59,6 +60,8 @@ WORKSPACE_ACTIONS = (
         exclusive=False,
         needs_files=False,
     ),
+    Action("credentials", "Cloud credentials", ""),
+    Action("settings", "Deployment settings", ""),
     Action("regions", "Show cloud regions", "show-regions"),
     Action("doctor", "Check the configuration", "doctor", needs_files=False),
     Action("init", "Create configuration files", "init", needs_files=False),

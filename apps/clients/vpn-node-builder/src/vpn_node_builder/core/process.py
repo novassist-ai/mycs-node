@@ -81,8 +81,16 @@ def friendly_command_error(
         return (
             f"S3 bucket {name!r} already exists in another AWS account "
             "(bucket names are globally unique). Choose a different workspace "
-            "name (VPNB_WORKSPACE_NAME) or wait if you just deleted a bucket "
-            "with this name."
+            "name (VPNB_WORKSPACE_NAME), or select a unique bucket name in "
+            "\"Cloud credentials\" of the dashboard. If you just deleted a "
+            "bucket with this name, wait."
+        )
+
+    if "bucket names must be globally unique" in lower or "storageaccountalreadytaken" in lower:
+        return (
+            "A different customer already uses the name of the state storage. Select "
+            "a unique bucket name in \"Cloud credentials\" of the dashboard, or set a "
+            "different workspace name (VPNB_WORKSPACE_NAME)."
         )
 
     if "bucketalreadyownedbyyou" in lower.replace(" ", ""):
