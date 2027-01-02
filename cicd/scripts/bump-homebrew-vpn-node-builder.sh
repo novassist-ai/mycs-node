@@ -104,5 +104,10 @@ sed_i -E \
   "s|vpn-node-builder:[0-9]+\\.[0-9]+\\.[0-9]+|vpn-node-builder:${version}|g" \
   "${formula}"
 
+# A release before the license change can have a different license in the formula.
+sed_i -E \
+  's|^( *license) .*|\1 "Elastic-2.0"|' \
+  "${formula}"
+
 echo "Updated ${formula} → ${release_tag}"
-grep -E '^\s*(url|sha256) ' "${formula}" || true
+grep -E '^\s*(url|sha256|license) ' "${formula}" || true
