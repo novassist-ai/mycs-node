@@ -1,6 +1,6 @@
 #!/bin/bash
 # Install runtime tooling and pre-init Terraform providers inside the image.
-# Invoked from the Dockerfile after the Python CLI and cookbook are copied.
+# Invoked from the Dockerfile after the cookbook is copied.
 
 set -euo pipefail
 
@@ -66,11 +66,23 @@ git clone --depth 1 https://github.com/kongkx/kcptun-archive.git /tmp/kcptun
   go build -mod=vendor -ldflags "-s -w" -o /usr/local/bin/kcptun-client ./client
 )
 
+# Some providers are large, and a download can fail. Try 3 times.
+init_recipe() {
+  local attempt
+  for attempt in 1 2 3; do
+    terraform -chdir="$1" init -backend=false -input=false && return 0
+    echo "terraform init failed in $1 (attempt ${attempt} of 3). Free disk space:" >&2
+    df -h / >&2
+    sleep 5
+  done
+  return 1
+}
+
 # Provider lock files for embedded recipes (no backend)
 recipes_root="${cookbook_root}/recipes"
 for rd in "${recipes_root}"/*/*/; do
   [[ -d "${rd}" ]] || continue
-  terraform -chdir="${rd}" init -backend=false -input=false
+  init_recipe "${rd}"
   rm -rf "${rd}/.terraform"
 done
 
