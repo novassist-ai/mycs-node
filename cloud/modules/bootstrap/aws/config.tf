@@ -169,6 +169,13 @@ locals {
     ? aws_eip.bastion-public.0.public_ip
     : "aws"
   )
+  # The instance does not always have its elastic IP at the time
+  # when Terraform reads the attributes of the instance.
+  bastion_external_ip = (
+    var.configure_admin_network
+    ? aws_eip.bastion-public.0.public_ip
+    : aws_instance.bastion.public_ip
+  )
   bastion_fqdn = (
     var.attach_dns_zone
     ? var.vpc_dns_zone

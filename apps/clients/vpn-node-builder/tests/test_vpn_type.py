@@ -122,7 +122,9 @@ def test_deploy_stops_before_terraform_for_wireguard(
 def test_deploy_initializes_again_for_remote_modules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run_dir, calls = _patch_deploy(tmp_path, monkeypatch, {})
+    run_dir, calls = _patch_deploy(
+        tmp_path, monkeypatch, {"TF_VAR_configure_admin_network": "true"}
+    )
     _write_manifest(run_dir / ".terraform", "../../../../modules/bootstrap/aws")
     dn.deploy(SHOW)
     assert calls == [("plan", "ipsec")]

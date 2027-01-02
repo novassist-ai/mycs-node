@@ -19,6 +19,7 @@ from vpn_node_builder.core.output import emit
 from vpn_node_builder.core.vpn_type import VPN_TYPE_VAR, apply_vpn_type
 from vpn_node_builder.operations.context import INPUT_VARS_FILENAME
 from vpn_node_builder.operations.deployment import Deployment, open_deployment
+from vpn_node_builder.operations.node_address import address_problem, require_permanent_address
 from vpn_node_builder.operations.target import NodeTarget, command_line, path_label
 from vpn_node_builder.terraform.lifecycle import (
     has_other_providers,
@@ -70,6 +71,8 @@ def deploy(request: DeployRequest) -> None:
     apply_vpn_type(environ, deployed_vpn_type=output_value(deployed, "cb_vpn_type"))
     debug_detail(f"{VPN_TYPE_VAR}={environ[VPN_TYPE_VAR]}")
     environ["TF_VAR_idle_action"] = _idle_action(request, deployed)
+    if not recipe.input_node:
+        _check_address(request, environ, is_new=not deployed)
 
     run_dir.mkdir(parents=True, exist_ok=True)
     if recipe.input_node:
@@ -100,6 +103,23 @@ def deploy(request: DeployRequest) -> None:
     )
     if not request.show:
         _show_result(deployment)
+
+
+def _check_address(request: DeployRequest, environ: dict[str, str], *, is_new: bool) -> None:
+    """Stop if a new node would have an address that changes.
+
+    Only warn about a node that exists. The user must still be able to start it
+    and update it, and these settings do not change its VPN profiles.
+    """
+    cloud = request.target.cloud
+    if is_new or request.rebuild:
+        require_permanent_address(cloud, environ)
+    elif problem := address_problem(cloud, environ):
+        emit(
+            f"\nCaution: {problem} VPN profiles can stop working after the node stops. "
+            "To correct this, set a static IP address or a DNS zone, and rebuild the node.\n",
+            markup=False,
+        )
 
 
 def _idle_action(request: DeployRequest, deployed: dict[str, Any]) -> str:
