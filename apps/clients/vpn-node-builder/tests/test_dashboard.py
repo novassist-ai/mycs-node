@@ -149,6 +149,8 @@ def test_each_action_has_one_line_and_a_tooltip_tells_why_it_is_gray(
         await s.pilot.hover(actions, offset=(8, numbers["tunnel"] + 1))
         assert actions.tooltip == "Not possible: no traffic masking."
         await s.pilot.hover(actions, offset=(8, numbers["ssh"] + 1))
+        assert actions.tooltip == "SSH to the node to troubleshoot it."
+        await s.pilot.hover(actions, offset=(8, numbers["plan"] + 1))
         assert actions.tooltip is None
 
         # A small terminal adds a scrollbar, and a narrow list cuts the long lines.

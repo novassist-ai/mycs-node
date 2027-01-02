@@ -30,6 +30,8 @@ class Action:
     exclusive: bool = True
     # False for an action that can start without the configuration files.
     needs_files: bool = True
+    # The tooltip while the action is possible.
+    hint: str = ""
 
 
 _DEPLOY_OPTIONS = ("show", "clean", "init", "no_idle_shutdown", "dev")
@@ -40,7 +42,7 @@ NODE_ACTIONS = (
     Action("download", "Download VPN configuration", "download-vpn-config", ("user", "password")),
     Action("router_vpn", "Configure the router VPN", "configure-router", ("user", "password")),
     Action("router_connect", "Connect the router", "connect-router"),
-    Action("ssh", "Connect with SSH", "ssh-node"),
+    Action("ssh", "Log in via SSH", "ssh-node", hint="SSH to the node to troubleshoot it."),
     Action("stop", "Stop the node", "stop-node"),
     Action("start", "Start the node", "start-node"),
     Action("tunnel", "Start a tunnel", "start-tunnel", ("tunnel_type",)),

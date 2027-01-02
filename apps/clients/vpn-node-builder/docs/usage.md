@@ -193,7 +193,7 @@ Use the Tab key, the arrow keys and Enter, or the mouse. These keys are also ava
 | `n` | Deploys a new node |
 | `p` | Shows the plan for the selected node |
 | `d` | Opens the deploy options for the selected node |
-| `s` | Connects to the selected node with SSH |
+| `s` | Logs in to the selected node via SSH |
 | `c` | Opens the cloud credentials |
 | `v` | Opens the deployment settings |
 | `r` | Reads the node status again |

@@ -22,13 +22,13 @@ class ActionList(OptionList):
     """The ID of each option is the ID of its action.
 
     Each action has one line. An action that is not possible is gray, and a
-    tooltip tells why.
+    tooltip tells why. Some possible actions have a tooltip with a hint.
     """
 
     def __init__(self, *, id: str) -> None:
         super().__init__(id=id)
         self.border_title = "Actions"
-        # The line number, and why it is gray or the full text of a long line.
+        # The line number, and why it is gray, its hint or the full text of a long line.
         self._tooltips: dict[int, str] = {}
 
     def show(
@@ -49,6 +49,8 @@ class ActionList(OptionList):
             reason = reason_of(action)
             if reason:
                 self._tooltips[len(options)] = f"Not possible: {reason}."
+            elif action.hint:
+                self._tooltips[len(options)] = action.hint
             options.append(Option(f"  {name}", id=action.id, disabled=bool(reason)))
 
         if node:
