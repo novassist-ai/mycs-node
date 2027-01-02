@@ -12,7 +12,6 @@ from vpn_node_builder.core.environment import (
     BUILD_VARS_FILENAME,
     CLOUD_CREDS_FILENAME,
     check_tools,
-    source_shell_files,
 )
 from vpn_node_builder.core.eula import is_eula_accepted
 from vpn_node_builder.core.output import emit
@@ -31,6 +30,7 @@ from vpn_node_builder.core.workspace import (
     list_child_dirs,
     set_working_dir,
 )
+from vpn_node_builder.operations.context import load_soft_environ
 from vpn_node_builder.terraform.backend import (
     CLOUD_BACKEND,
     azure_container_name,
@@ -55,27 +55,11 @@ def _bullet(text: str) -> None:
     emit(f"    - {text}", soft_wrap=True)
 
 
-def _load_soft_environ(cwd: Path) -> dict[str, str]:
-    """Merge cloud-creds / build-vars into a copy of os.environ (never raises)."""
-    environ = dict(os.environ)
-    files = [
-        cwd / CLOUD_CREDS_FILENAME,
-        cwd / BUILD_VARS_FILENAME,
-    ]
-    present = [p for p in files if p.is_file()]
-    if not present:
-        return environ
-    try:
-        return source_shell_files(present, environ=environ)
-    except Exception:  # noqa: BLE001 - doctor stays soft
-        return environ
-
-
 def doctor() -> None:
     """Show resolved paths, cookbook/template health, and soft cloud checks."""
     cwd = Path.cwd()
     in_docker = running_in_docker()
-    environ = _load_soft_environ(cwd)
+    environ = load_soft_environ(cwd)
     paths: PathContext = resolve_paths(cwd=cwd, environ=environ)
     workspace = set_working_dir(cwd=cwd, environ=environ)
     folder = deployment_folder(workspace, environ)

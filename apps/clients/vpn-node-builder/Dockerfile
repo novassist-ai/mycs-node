@@ -29,6 +29,8 @@ ENV TF_VAR_bastion_image_owner=${bastion_image_owner}
 ENV TF_VAR_bastion_image_bucket_prefix=${bastion_image_bucket_prefix}
 ENV TF_VAR_bastion_image_storage_account_prefix=${bastion_image_storage_account_prefix}
 ENV TF_VAR_bastion_image_container=${bastion_image_container}
+# Docker sets TERM=xterm, which gives the dashboard only 16 colors.
+ENV TERM=xterm-256color
 ENV VPNB_COOKBOOK_PATH=/usr/local/lib/vpn-node-builder/cloud/cookbook
 ENV PATH="/usr/local/lib/vpn-node-builder/.build/bin:${PATH}"
 

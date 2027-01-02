@@ -5,6 +5,7 @@
 
 With `vpnb`, you can:
 
+- Do all tasks in a full-screen dashboard, or with direct commands.
 - Make a project directory with the necessary configuration files.
 - Deploy, update, stop, start and destroy VPN nodes.
 - Download the VPN client configuration.
@@ -48,6 +49,7 @@ vpnb init
 vpnb doctor
 vpnb deploy-node sandbox aws -r us-east-1 -s    # Show the plan only
 vpnb deploy-node sandbox aws -r us-east-1       # Deploy
+vpnb                                            # Open the dashboard
 ```
 
 ## License

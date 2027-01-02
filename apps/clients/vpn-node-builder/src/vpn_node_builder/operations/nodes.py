@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import fnmatch
 import json
+from pathlib import Path
 
+from vpn_node_builder.cloud.credentials import CloudSession
 from vpn_node_builder.cloud.nodes import (
     NodeRecord,
     get_node_state,
@@ -28,6 +30,13 @@ def nodes_with_status() -> list[NodeRecord]:
     """Return all nodes of the workspace with their current state in the cloud."""
     ctx = prepare_command_context()
     return list_nodes(ctx.workspace.workspace_root, session=ctx.session, environ=ctx.environ)
+
+
+def nodes_without_status(workspace_root: Path, environ: dict[str, str]) -> list[NodeRecord]:
+    """Return all nodes of the workspace. This does not contact the cloud."""
+    return list_nodes(
+        workspace_root, session=CloudSession(), environ=environ, state_fn=lambda *a, **k: "..."
+    )
 
 
 def target_of(node: NodeRecord) -> NodeTarget:

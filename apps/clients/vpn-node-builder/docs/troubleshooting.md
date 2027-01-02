@@ -100,6 +100,11 @@ zone is correct and that the node name resolves to the node address.
 The node must use OpenVPN and hide the traffic. Run `download-vpn-config`, and
 then run `start-tunnel` again.
 
+### `port is already allocated`
+
+A different `vpnb` is open. The Docker launcher uses port 4495 for each `vpnb`. Close the
+dashboard or the tunnel in the other terminal.
+
 ### A WireGuard node does not supply a configuration
 
 `vpnb` cannot get the configuration of a WireGuard node. Use the MyCS client.

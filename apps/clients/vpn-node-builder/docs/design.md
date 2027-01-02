@@ -26,11 +26,20 @@ The Python CLI has these packages:
 
 | Package | Function |
 |---------|----------|
-| `commands` | One module for each command |
+| `commands` | The arguments of each command |
+| `dashboard` | The full-screen dashboard. Only this package uses Textual |
+| `operations` | The work of each command, for `commands` and `dashboard` |
 | `core` | Paths, workspace, configuration files, license and VPN type rules |
 | `cloud` | Credentials, regions, node status and power control |
 | `terraform` | State storage and Terraform commands |
 | `ui` | Tables and error messages |
+
+The operations do not ask questions and do not use `print`. They use `core/output.py`,
+which writes to the terminal or to the output pane of the dashboard. A `print` in an
+operation would damage the full-screen display.
+
+If you add a command or an option, also add it to `dashboard/actions.py`. A test makes
+sure that the dashboard has all commands and options.
 
 ## Recipes and modules are one release
 
@@ -115,6 +124,7 @@ WireGuard stays in the recipes and in the node image for other MyCS clients.
 | Command | Check |
 |---------|-------|
 | `init`, `doctor` | They show problems but do not stop |
+| The dashboard | It asks for the license and for missing files, and shows other problems |
 | Other commands | They stop if the license, a tool, a file or an argument is not correct |
 
 ## Releases

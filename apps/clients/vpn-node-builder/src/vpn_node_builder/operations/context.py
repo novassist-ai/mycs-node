@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from vpn_node_builder.cloud.credentials import CloudSession
-from vpn_node_builder.core.environment import validate_environment
+from vpn_node_builder.core.environment import (
+    BUILD_VARS_FILENAME,
+    CLOUD_CREDS_FILENAME,
+    source_shell_files,
+    validate_environment,
+)
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.eula import check_eula
 from vpn_node_builder.core.usage import usage_for
@@ -43,6 +48,22 @@ def prepare_command_context(
     session = CloudSession()
     session.bind_environ(environ)
     return CommandContext(workspace=work, environ=environ, session=session)
+
+
+def load_soft_environ(cwd: Path) -> dict[str, str]:
+    """Merge cloud-creds / build-vars into a copy of os.environ (never raises)."""
+    environ = dict(os.environ)
+    files = [
+        cwd / CLOUD_CREDS_FILENAME,
+        cwd / BUILD_VARS_FILENAME,
+    ]
+    present = [p for p in files if p.is_file()]
+    if not present:
+        return environ
+    try:
+        return source_shell_files(present, environ=environ)
+    except Exception:  # noqa: BLE001 - doctor stays soft
+        return environ
 
 
 def normalize_deployment_args(
@@ -131,6 +152,4 @@ def load_input_vars(run_dir: Path, environ: dict[str, str]) -> None:
     """Merge ``input-vars.sh`` exports into environ if present (bash-sourced)."""
     path = run_dir / "input-vars.sh"
     if path.is_file():
-        from vpn_node_builder.core.environment import source_shell_files
-
         environ.update(source_shell_files([path], environ=environ))

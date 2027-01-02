@@ -6,6 +6,7 @@ This document tells you how to use `vpnb`. To install it, see
 - [Usual procedure](#usual-procedure)
 - [Configuration files](#configuration-files)
 - [Workspace name](#workspace-name)
+- [Dashboard](#dashboard)
 - [Commands](#commands)
 
 ## Usual procedure
@@ -115,6 +116,54 @@ To use a different name, set `VPNB_WORKSPACE_NAME`.
 > **Caution:** Do not change the workspace name after you deploy a node. `vpnb`
 > cannot find the state of the node with a different name.
 
+## Dashboard
+
+To open the dashboard, run `vpnb` with no command in your project directory:
+
+```bash
+vpnb
+```
+
+The dashboard shows:
+
+- **Nodes**, at the top. The table shows the status of each node in the cloud. If the cloud
+  does not answer, the status is `unknown`. `running` tells only that the VM is on.
+- **Actions**, on the left. The first group is for the node that you selected. The second
+  group is for the workspace. An action that is not possible now is gray.
+- **Output**, on the right. It shows the output of Terraform while it runs.
+
+Use the Tab key, the arrow keys and Enter, or the mouse. These keys are also available:
+
+| Key | Function |
+|-----|----------|
+| `n` | Deploys a new node |
+| `p` | Shows the plan for the selected node |
+| `d` | Opens the deploy options for the selected node |
+| `s` | Connects to the selected node with SSH |
+| `r` | Reads the node status again |
+| `f` | Pauses or continues the automatic scroll of the output |
+| `z` | Hides or shows the actions, for a wide output |
+| `t` | Sets the trace output (`-d`) for the subsequent operations |
+| `q` | Closes the dashboard |
+
+The output scrolls to the newest line. If you scroll up, it stays at that position. To
+continue, go back to the bottom or push `f`.
+
+The dashboard shows the direct command for each operation. You can copy this command into
+a script.
+
+After a plan, a line below the output asks if you want to deploy it. You can read the plan
+before you answer. To rebuild or destroy a node, you must type the name of its region. To
+destroy all nodes, you must type the workspace name.
+
+Only one operation can run at a time. You cannot close the dashboard during an operation,
+because an interruption can damage the Terraform state.
+
+> **Caution:** Do not close the terminal window during an operation.
+
+With the Docker launcher, only one `vpnb` can run at a time, because each one uses port
+4495. Close the dashboard before you run a direct command in a different terminal.
+
 ## Commands
 
 | Command | Function |
@@ -123,7 +172,10 @@ To use a different name, set `VPNB_WORKSPACE_NAME`.
 | [`doctor`](#doctor) | Shows the configuration and possible problems |
 | [`show-regions`](#show-regions) | Shows the regions of a cloud |
 | [`deploy-node`](#deploy-node) | Deploys or updates a node |
-| [`show-nodes`](#show-nodes) | Shows the nodes and does an action on a node |
+| [`show-nodes`](#show-nodes) | Shows the nodes and their status |
+| [`start-node`](#start-node-stop-node-and-ssh-node) | Starts a node |
+| [`stop-node`](#start-node-stop-node-and-ssh-node) | Stops a node |
+| [`ssh-node`](#start-node-stop-node-and-ssh-node) | Connects to a node with SSH |
 | [`download-vpn-config`](#download-vpn-config) | Downloads the VPN client files |
 | [`start-tunnel`](#start-tunnel) | Starts a tunnel that hides VPN traffic |
 | [`reinit-node`](#reinit-node) | Initializes Terraform again |
@@ -185,7 +237,8 @@ vpnb deploy-node <NODE_TYPE> <CLOUD> [options]
 `apply.log` and `output.json` in the workspace can contain passwords. Do not send these
 files to other persons.
 
-To get a new node image on a node that exists, use `-u`.
+To get a new node image on a node that exists, use `-u`. With `-u -s` or `-b -s`, the
+command shows the plan only, and the node does not change.
 
 The results are in `.workspace/run/<node_type>/<cloud>/<region>/`. This directory
 contains `output.json`, the SSH keys and the logs.
@@ -203,16 +256,20 @@ A recipe can use the outputs of a different node. For this, use this form of
 vpnb show-nodes
 ```
 
-This command shows a table of the nodes. Select a node, and then select an action:
+In a terminal, this command opens the [dashboard](#dashboard). In a script, it prints a
+table of the nodes and their status.
 
-1. Update the node. This is the same as `deploy-node -u`.
-2. Download the VPN configuration. The node must be on.
-3. Connect to the node with SSH.
-4. Stop or start the node.
-5. Delete the node.
+### `start-node`, `stop-node` and `ssh-node`
 
-When you select a node, the command shows the administrator password. Make sure
-that no other person can see your screen.
+```bash
+vpnb stop-node <NODE_TYPE> <CLOUD> -r <REGION>
+vpnb start-node <NODE_TYPE> <CLOUD> -r <REGION>
+vpnb ssh-node <NODE_TYPE> <CLOUD> -r <REGION>
+```
+
+`stop-node` stops the VM and keeps its data. `start-node` starts the VM, and then does a
+`deploy-node`, because the address of the node can change. `ssh-node` connects to a node
+that is on.
 
 ### `download-vpn-config`
 

@@ -1,0 +1,448 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import pty
+import select
+import signal
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+import pytest
+from rich.text import Text
+from textual import events
+from textual.pilot import Pilot
+from textual.widgets import Button, Checkbox, Input, Select, Static
+from typer.main import get_command
+
+from tests.fake_tools import make_project
+from vpn_node_builder.cli import app as cli
+from vpn_node_builder.dashboard.actions import (
+    EXCLUDED_OPTIONS,
+    NODE_ACTIONS,
+    WORKSPACE_ACTIONS,
+)
+from vpn_node_builder.dashboard.app import Dashboard
+from vpn_node_builder.dashboard.dialogs import ConfirmDialog, DeployDialog, MessageDialog
+from vpn_node_builder.operations.target import NodeTarget
+
+COOKBOOK = Path(__file__).resolve().parents[4] / "cloud" / "cookbook"
+NODE = NodeTarget("sandbox", "aws", "us-east-1")
+
+
+class Session:
+    """A dashboard in a project with fake tools."""
+
+    def __init__(self, project: Path, home: Path) -> None:
+        self.project = project
+        self.home = home
+        self.app = Dashboard()
+        self.pilot: Pilot[None]
+
+    async def until(self, condition: Callable[[], object]) -> None:
+        for _ in range(500):
+            if condition():
+                return
+            await self.pilot.pause(0.02)
+        raise AssertionError("The condition did not become true.\n" + self.text())
+
+    async def ready(self) -> None:
+        """Wait until there is no operation and no status request."""
+        await self.until(lambda: not self.app.busy and not self.app._refreshing)
+        await self.pilot.pause()
+
+    def text(self) -> str:
+        return "\n".join(line.text for line in self.app.output.lines)
+
+    def calls(self, tool: str = "terraform") -> list[str]:
+        lines = (self.home / "calls").read_text().splitlines()
+        return [line for line in lines if line.startswith(tool)]
+
+    def status(self) -> str:
+        return str(self.app.table.get_row_at(0)[4])
+
+
+def dashboard_test(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: Callable[[Session], Awaitable[None]],
+    *,
+    node: bool = True,
+    prepare: Callable[[Path], None] = lambda project: None,
+) -> None:
+    project, environ = make_project(tmp_path, COOKBOOK, node=node)
+    prepare(project)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(project)
+
+    async def run() -> None:
+        session = Session(project, tmp_path / "home")
+        async with session.app.run_test(size=(120, 40)) as session.pilot:
+            await session.pilot.pause()
+            await steps(session)
+
+    asyncio.run(run())
+
+
+def test_each_command_and_option_is_in_the_dashboard() -> None:
+    """Add a new command or option to ``dashboard/actions.py`` too."""
+    offered: dict[str, set[str]] = {}
+    for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS):
+        offered.setdefault(action.command, set()).update(action.options)
+    # The node comes from the table or the form. The "t" key sets debug.
+    common = {"node_type", "cloud", "region", "debug"}
+    commands = get_command(cli).commands
+    assert set(commands) == set(offered)
+    for name, command in commands.items():
+        options = {param.name for param in command.params} - common
+        assert options - EXCLUDED_OPTIONS.get(name, set()) == offered[name], name
+
+
+def test_start_shows_nodes_and_their_status(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert s.app.selected_target() == NODE
+        assert s.status() == "running"
+        title = str(s.app.query_one("#title", Static).content)
+        assert "workspace: my-nodes" in title
+        assert "clouds: aws" in title
+        labels = {o.id: o for o in s.app.actions.options}
+        assert "start" not in labels
+        assert not labels["ssh"].disabled
+        assert labels["tunnel"].disabled
+        assert "no traffic masking" in str(labels["tunnel"].prompt)
+        # The administrator password appears only after the user asks for it.
+        await s.pilot.press("t")
+        s.app.action_start("password")
+        await s.pilot.pause()
+        assert isinstance(s.app.screen, MessageDialog)
+        assert s.calls() == []
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_plan_then_deploy(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("p")
+        await s.until(lambda: s.app.approval.display)
+        await s.ready()
+        assert "$ vpnb deploy-node sandbox aws -r us-east-1 -s" in s.text()
+        assert "successfully initialized" in s.text()
+        assert "plan line 59" in s.text()
+        assert "Full log: .workspace/run/sandbox/aws/us-east-1/plan.log" in s.text()
+        assert not any("apply" in call for call in s.calls())
+        await s.pilot.click("#approve")
+        await s.until(lambda: "apply line 59" in s.text())
+        await s.ready()
+        assert s.app.last_result.startswith("vpnb deploy sandbox/aws/us-east-1: complete")
+        assert not s.app.approval.display
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_rebuild_preview_changes_nothing_and_deploy_needs_the_region(
+    tmp_path, monkeypatch
+) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        s.app.action_start("rebuild")
+        await s.pilot.pause()
+        assert isinstance(s.app.screen, DeployDialog)
+        command = str(s.app.screen.query_one("#command", Static).content)
+        assert command == "Command: vpnb deploy-node sandbox aws -r us-east-1 -b"
+        await s.pilot.click("#plan")
+        await s.until(lambda: s.app.approval.display)
+        plan = s.calls()[-1]
+        assert plan.startswith("terraform plan -replace=module.bootstrap.aws_instance.bastion")
+        assert "-replace=module.bootstrap.aws_ebs_volume.bastion-data" in plan
+
+        await s.pilot.click("#approve")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        assert isinstance(dialog, ConfirmDialog)
+        assert dialog.query_one("#yes", Button).disabled
+        await s.pilot.press(*"us-east-2")
+        assert dialog.query_one("#yes", Button).disabled
+        await s.pilot.press("backspace", "1")
+        await s.pilot.click("#yes")
+        await s.until(lambda: any("apply" in call for call in s.calls()))
+        await s.ready()
+        apply = next(call for call in s.calls() if "apply" in call)
+        assert "-replace=module.bootstrap.aws_ebs_volume.bastion-data" in apply
+        assert not any("taint" in call for call in s.calls())
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_scroll_up_pauses_and_bottom_resumes(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        output = s.app.output
+        output.focus()
+
+        async def add_lines() -> None:
+            for number in range(50):
+                output.add(Text(f"line {number}"))
+            await s.pilot.pause()
+
+        async def wheel(event: type[events.MouseEvent], times: int) -> None:
+            for _ in range(times):
+                output.post_message(event(output, 1, 1, 0, 0, 0, False, False, False))
+            await s.pilot.pause()
+
+        await add_lines()
+        assert output.auto_scroll
+        assert output.scroll_y == output.max_scroll_y > 0
+
+        for scroll_up in (
+            lambda: s.pilot.press("pageup"),
+            lambda: s.pilot.press("up"),
+            lambda: wheel(events.MouseScrollUp, 1),
+        ):
+            await scroll_up()
+            await s.pilot.pause(0.3)
+            position = output.scroll_y
+            assert position < output.max_scroll_y
+            await add_lines()
+            assert output.scroll_y == position
+            assert "paused" in str(output.border_subtitle)
+            await s.pilot.press("f")
+            await s.pilot.pause()
+            assert output.scroll_y == output.max_scroll_y
+
+        await wheel(events.MouseScrollUp, 1)
+        assert not output.auto_scroll
+        await wheel(events.MouseScrollDown, 3)
+        assert output.auto_scroll
+
+        lines = len(output.lines)
+        await s.pilot.press("z")
+        await s.pilot.pause()
+        assert len(output.lines) == lines
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_one_operation_at_a_time_and_no_exit_before_its_end(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        (s.home / "wait").touch()
+        await s.pilot.press("p")
+        await s.until(lambda: "plan line 59" in s.text())
+        await s.pilot.press("p", "q")
+        await s.pilot.pause()
+        assert s.app.busy
+        assert s.app.is_running
+        (s.home / "wait").unlink()
+        await s.ready()
+        assert len([call for call in s.calls() if " plan" in call]) == 1
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_failed_operation_keeps_the_dashboard_open(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        (s.home / "fail").touch()
+        await s.ready()
+        await s.pilot.press("p")
+        await s.until(lambda: "failed" in s.app.output.status)
+        assert "the cloud said no [red]" in s.text()
+        assert "ERROR!" in s.text()
+        assert not s.app.approval.display
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_stop_and_destroy(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        s.app.action_start("stop")
+        await s.until(lambda: s.status() == "stopped")
+        await s.ready()
+        assert "start" in {o.id for o in s.app.actions.options}
+        s.app.action_start("destroy")
+        await s.pilot.pause()
+        await s.pilot.press(*"us-east-1")
+        await s.pilot.click("#yes")
+        await s.until(lambda: any("destroy" in call for call in s.calls()))
+        await s.until(lambda: not s.app.records)
+        assert s.app.table.border_subtitle
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_destroy_all_needs_the_workspace_name(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        s.app.action_start("destroy_all")
+        await s.until(lambda: isinstance(s.app.screen, ConfirmDialog))
+        await s.pilot.pause()
+        assert s.app.screen.query_one("#yes", Button).disabled
+        await s.pilot.press(*"my-nodes")
+        assert not s.app.screen.query_one("#yes", Button).disabled
+        await s.pilot.press("escape")
+        await s.pilot.pause()
+        assert not any("destroy" in call for call in s.calls())
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_deploy_form_for_a_new_node(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        await s.pilot.press("n")
+        await s.pilot.pause()
+        dialog = s.app.screen
+        assert isinstance(dialog, DeployDialog)
+        region = dialog.query_one("#region", Select)
+        await s.until(lambda: not region.disabled)
+        assert dialog.query_one("#deploy", Button).disabled
+        assert ("us-east-1   (has a node)", "us-east-1") in region._options
+        region.value = "eu-west-1"
+        dialog.query_one("#idle", Checkbox).value = False
+        await s.pilot.pause()
+        command = str(dialog.query_one("#command", Static).content)
+        assert command == "Command: vpnb deploy-node sandbox aws -r eu-west-1 -a"
+        dialog.query_one("#deploy", Button).press()
+        await s.until(lambda: len(s.app.records) == 2)
+        await s.ready()
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_download_does_not_show_the_password(tmp_path, monkeypatch) -> None:
+    seen: list[tuple[NodeTarget, str, str]] = []
+    monkeypatch.setattr(
+        "vpn_node_builder.operations.vpn_config.download_vpn_config",
+        lambda target, *, user, password: seen.append((target, user, password)),
+    )
+
+    async def steps(s: Session) -> None:
+        await s.ready()
+        s.app.action_start("download")
+        await s.pilot.pause()
+        s.app.screen.query_one("#user", Input).value = "user1"
+        s.app.screen.query_one("#password", Input).value = "pa55"
+        await s.pilot.pause()
+        await s.pilot.click("#yes")
+        await s.until(lambda: seen)
+        await s.ready()
+        assert seen == [(NODE, "user1", "pa55")]
+        assert "-p '<password>'" in s.text()
+        assert "pa55" not in s.text()
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_cloud_problem_gives_unknown_status(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        assert s.status() == "unknown"
+
+    def no_credentials(project: Path) -> None:
+        (project / "cloud-creds.sh").write_text("")
+
+    dashboard_test(tmp_path, monkeypatch, steps, prepare=no_credentials)
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_a_new_directory_changes_only_after_a_yes(tmp_path, monkeypatch, accept: bool) -> None:
+    async def steps(s: Session) -> None:
+        assert isinstance(s.app.screen, ConfirmDialog)
+        assert list(s.project.iterdir()) == []
+        await s.pilot.click("#yes" if accept else "#cancel")
+        if accept:
+            await s.until(lambda: (s.project / "build-vars.sh").exists())
+            await s.ready()
+        else:
+            await s.pilot.pause()
+            assert list(s.project.iterdir()) == []
+
+    def empty(project: Path) -> None:
+        for path in list(project.iterdir()):
+            path.unlink()
+
+    dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=empty)
+
+
+def test_eula_dialog(tmp_path, monkeypatch) -> None:
+    async def steps(s: Session) -> None:
+        monkeypatch.delenv("VPNB_SKIP_EULA")
+        s.app._check_eula()
+        await s.pilot.pause()
+        assert isinstance(s.app.screen, ConfirmDialog)
+        accepted = s.project / ".workspace" / "run" / "eula_accepted"
+        assert not accepted.exists()
+        await s.pilot.click("#yes")
+        await s.ready()
+        assert accepted.exists()
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+class Terminal:
+    """A real terminal that runs ``vpnb``."""
+
+    def __init__(self, project: Path, environ: dict[str, str]) -> None:
+        self.screen = b""
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(project)
+            source = str(Path(__file__).resolve().parents[1] / "src")
+            size = {"COLUMNS": "120", "LINES": "40", "TERM": "xterm-256color"}
+            os.environ.update({**environ, **size, "PYTHONPATH": source})
+            os.execv(sys.executable, [sys.executable, "-m", "vpn_node_builder"])
+
+    def wait_for(self, text: str, timeout: float = 20) -> None:
+        """Read until ``text`` appears after the last text that was found."""
+        end = time.monotonic() + timeout
+        while text.encode() not in self.screen:
+            assert time.monotonic() < end, f"no {text!r} in {self.screen[-2000:]!r}"
+            if select.select([self.fd], [], [], 0.1)[0]:
+                try:
+                    self.screen += os.read(self.fd, 65536)
+                except OSError:
+                    break
+        assert text.encode() in self.screen
+        self.screen = self.screen.split(text.encode(), 1)[1]
+
+    def send(self, keys: str) -> None:
+        os.write(self.fd, keys.encode())
+
+
+def test_ssh_uses_the_terminal_and_returns(tmp_path) -> None:
+    project, environ = make_project(tmp_path, COOKBOOK)
+    terminal = Terminal(project, environ)
+    try:
+        terminal.wait_for("running")
+        time.sleep(0.5)
+        terminal.send("s")
+        terminal.wait_for("ssh to admin@192.0.2.1")
+        terminal.send("hello\n")
+        terminal.wait_for("got hello")
+        terminal.wait_for("ended (code 0)")
+        time.sleep(0.5)
+
+        # Ctrl-C stops the command, but not the dashboard.
+        terminal.send("s")
+        terminal.wait_for("ssh to admin@192.0.2.1")
+        time.sleep(0.2)
+        terminal.send("\x03")
+        terminal.wait_for("ssh interrupted")
+        terminal.wait_for("ended (code 0)")
+        time.sleep(0.5)
+
+        terminal.send("q")
+        terminal.wait_for("vpnb SSH sandbox/aws/us-east-1: complete")
+        _, status = os.waitpid(terminal.pid, 0)
+        terminal.pid = 0
+        assert os.waitstatus_to_exitcode(status) == 0
+    finally:
+        os.close(terminal.fd)
+        if terminal.pid:
+            os.kill(terminal.pid, signal.SIGKILL)
+            os.waitpid(terminal.pid, 0)

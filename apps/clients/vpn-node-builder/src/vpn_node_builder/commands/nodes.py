@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import typer
 
@@ -15,8 +16,23 @@ from vpn_node_builder.operations.vpn_config import download_vpn_config as downlo
 from vpn_node_builder.ui import print_nodes_table
 
 
+def has_terminal() -> bool:
+    """True when a person can use the dashboard."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def open_dashboard() -> None:
+    # Textual is necessary only here. Without this, each command starts slower.
+    from vpn_node_builder.dashboard import run_dashboard
+
+    run_dashboard()
+
+
 def show_nodes() -> None:
-    """Show all deployed nodes and their status."""
+    """Show all deployed nodes and their status. In a terminal, open the dashboard."""
+    if has_terminal():
+        open_dashboard()
+        return
     with run_operation():
         found = nodes.nodes_with_status()
         emit("\n[green bold]Nodes deployed to the cloud[/green bold]")

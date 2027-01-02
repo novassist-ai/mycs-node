@@ -2,37 +2,32 @@
 
 from __future__ import annotations
 
-import os
-
 import typer
 
-from vpn_node_builder import __version__
 from vpn_node_builder.commands import register_commands
+from vpn_node_builder.commands.nodes import has_terminal, open_dashboard
+from vpn_node_builder.core.version import resolve_version
 
 app = typer.Typer(
     name="vpnb",
     help=(
         "Manage personal cloud VPN nodes across multiple cloud regions. "
-        "Use a subcommand such as init, show-regions, deploy-node, or show-nodes."
+        "Run vpnb with no command to open the dashboard, or use a command such as "
+        "init, show-regions, deploy-node, or show-nodes."
     ),
-    no_args_is_help=True,
     add_completion=False,
 )
 
 
-def _resolve_version() -> str:
-    """Prefer image build version (Docker ENV ``version``) over package default."""
-    return os.environ.get("version") or os.environ.get("VPNB_VERSION") or __version__
-
-
 def _version_callback(value: bool) -> None:
     if value:
-        typer.echo(f"vpnb {_resolve_version()}")
+        typer.echo(f"vpnb {resolve_version()}")
         raise typer.Exit()
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     version: bool = typer.Option(
         False,
         "--version",
@@ -42,7 +37,14 @@ def main(
         is_eager=True,
     ),
 ) -> None:
-    """vpn-node-builder CLI root callback."""
+    """Open the dashboard when there is no command. Without a terminal, show the help."""
+    if ctx.invoked_subcommand is not None:
+        return
+    if has_terminal():
+        open_dashboard()
+    else:
+        typer.echo(ctx.get_help())
+        raise typer.Exit(code=2)
 
 
 register_commands(app)

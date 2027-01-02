@@ -1,0 +1,26 @@
+#title { background: $primary; color: $text; padding: 0 1; height: 1; }
+
+#nodes { height: auto; min-height: 5; max-height: 12; }
+#body { height: 1fr; }
+#actions { width: 42; height: 100%; }
+#right { width: 1fr; }
+#output { height: 1fr; }
+#nodes, #actions, #output { border: round $primary; }
+#nodes:focus, #actions:focus, #output:focus { border: round $accent; }
+#body.wide #actions { display: none; }
+
+#approval { height: 1; background: $warning-muted; padding: 0 1; }
+#approval Label { width: auto; margin-right: 2; }
+#approval Button { margin-right: 2; }
+
+Dialog { align: center middle; }
+.dialog {
+    width: 72; max-width: 95%; height: auto; max-height: 95%;
+    padding: 1 2; border: round $accent; background: $surface;
+}
+.dialog.wide { width: 84; }
+.dialog Label { width: 100%; }
+.dialog .hint { color: $text-muted; }
+.dialog .buttons { height: auto; margin-top: 1; }
+.dialog .buttons Button { margin-right: 2; }
+.dialog #command { margin-top: 1; color: $text-accent; }
