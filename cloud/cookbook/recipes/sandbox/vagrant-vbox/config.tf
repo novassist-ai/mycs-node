@@ -139,7 +139,7 @@ locals {
   # its externally facing Ip.
   cert_domain_names = [
     "*.mycloudspace.io",    // <spaceid>.mycloudspace.io
-    "*.mycs.appbricks.org", // lookup ip by IP DNS - 1-1-1-1.mycs.appbricks.org
+    "*.sslip.io",           // lookup ip by IP DNS - 1-1-1-1.sslip.io
     local.space_internal_domain
   ]
 }
