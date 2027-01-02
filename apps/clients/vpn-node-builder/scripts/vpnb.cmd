@@ -1,11 +1,13 @@
 @echo off
 setlocal EnableDelayedExpansion
+rem vpnb-dev.cmd sets the tag for the :dev channel.
+if not defined VPNB_DEFAULT_TAG set "VPNB_DEFAULT_TAG=latest"
 set "REGISTRY_IMAGE=ghcr.io/novassist-ai/vpn-node-builder"
 if not defined VPNB_IMAGE (
   if defined VPN_NODE_BUILDER_IMAGE (
     set "VPNB_IMAGE=%VPN_NODE_BUILDER_IMAGE%"
   ) else (
-    set "VPNB_IMAGE=%REGISTRY_IMAGE%:latest"
+    set "VPNB_IMAGE=%REGISTRY_IMAGE%:%VPNB_DEFAULT_TAG%"
   )
 )
 where docker >nul 2>&1
@@ -42,7 +44,7 @@ if not defined VPNB_WORKSPACE_NAME (
 )
 rem A container cannot use the clipboard of Windows. Thus, vpnb writes a text to copy to a
 rem shared directory of this user, and a hidden PowerShell copies the text and deletes the
-rem file. It stops when this script ends. The .ps1 launchers use the same command.
+rem file. It stops when this script ends. vpnb.ps1 uses the same command.
 set "CLIPBOARD_ARGS="
 set "VPNB_CLIPBOARD_OWNER="
 set "VPNB_CLIPBOARD_DIR=%TEMP%\vpnb-%RANDOM%%RANDOM%%RANDOM%"

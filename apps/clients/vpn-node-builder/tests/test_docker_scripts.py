@@ -40,7 +40,7 @@ def test_get_cloud_image_usage() -> None:
 def test_windows_launchers_copy_with_the_same_command() -> None:
     scripts = Path(__file__).resolve().parents[1] / "scripts"
     commands = set()
-    for name in ("vpnb.ps1", "vpnb-dev.ps1", "vpnb.cmd", "vpnb-dev.cmd"):
+    for name in ("vpnb.ps1", "vpnb.cmd"):
         text = (scripts / name).read_text()
         start = text.index("$d = $env:VPNB_CLIPBOARD_DIR")
         commands.add(text[start:].splitlines()[0].removesuffix('"'))

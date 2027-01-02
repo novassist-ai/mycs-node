@@ -7,8 +7,8 @@ param(
 $RegistryImage = if ($env:VPNB_REGISTRY_IMAGE) { $env:VPNB_REGISTRY_IMAGE }
                  else { "ghcr.io/novassist-ai/vpn-node-builder" }
 
-# Prod launcher (vpnb.ps1). Use vpnb-dev.ps1 for the :dev channel.
-$DefaultTag = "latest"
+# vpnb-dev.ps1 sets the tag for the :dev channel.
+$DefaultTag = if ($env:VPNB_DEFAULT_TAG) { $env:VPNB_DEFAULT_TAG } else { "latest" }
 
 $Image = if ($env:VPNB_IMAGE) { $env:VPNB_IMAGE }
          elseif ($env:VPN_NODE_BUILDER_IMAGE) { $env:VPN_NODE_BUILDER_IMAGE }
@@ -72,7 +72,7 @@ $WorkspaceName = if ($env:VPNB_WORKSPACE_NAME) { $env:VPNB_WORKSPACE_NAME }
 
 # A container cannot use the clipboard of Windows. Thus, vpnb writes a text to copy to a
 # shared directory of this user, and a hidden PowerShell copies the text and deletes the
-# file. It stops when this script ends. The .cmd launchers use the same command.
+# file. It stops when this script ends. vpnb.cmd uses the same command.
 $Watcher = @'
 $d = $env:VPNB_CLIPBOARD_DIR; $f = Join-Path $d 'clipboard'; $p = $env:VPNB_CLIPBOARD_OWNER; if (-not $p) { $p = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId }; while ((Test-Path -LiteralPath $d) -and (Get-Process -Id $p -ErrorAction SilentlyContinue)) { if (Test-Path -LiteralPath $f) { try { Set-Clipboard -Value ([IO.File]::ReadAllText($f)) -ErrorAction Stop; Remove-Item -LiteralPath $f } catch { } }; Start-Sleep -Milliseconds 300 }; Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
 '@

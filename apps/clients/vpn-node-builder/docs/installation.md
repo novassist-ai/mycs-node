@@ -51,7 +51,8 @@ To install the launcher from the `dev` branch, use
 2. Get the scripts from
    [`apps/clients/vpn-node-builder/scripts`](../scripts): `vpnb.cmd`, `vpnb.ps1`,
    `vpnb-dev.cmd` and `vpnb-dev.ps1`.
-3. Put the scripts in a directory that is in your `PATH`.
+3. Put all of them in one directory that is in your `PATH`. The `vpnb-dev` scripts use the
+   `vpnb` scripts.
 4. Run `vpnb --help`.
 
 There is no Windows release package at this time.
