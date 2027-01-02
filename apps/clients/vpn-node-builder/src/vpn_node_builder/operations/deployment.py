@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,11 @@ from vpn_node_builder.cloud.nodes import NodeRecord, get_node_state, has_node, r
 from vpn_node_builder.cloud.power import start_node, stop_node
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.core.node_output import OUTPUT_FILENAME
-from vpn_node_builder.core.workspace import ValidatedWorkspace, deployment_folder
+from vpn_node_builder.core.workspace import (
+    WORKSPACE_NAME_ENV,
+    ValidatedWorkspace,
+    deployment_folder,
+)
 from vpn_node_builder.operations.context import prepare_command_context, resolve_deployment
 from vpn_node_builder.operations.target import NodeTarget
 from vpn_node_builder.terraform.backend import (
@@ -21,7 +26,7 @@ from vpn_node_builder.terraform.backend import (
     cached_state_storage,
     state_storage_name,
 )
-from vpn_node_builder.terraform.lifecycle import terraform_init
+from vpn_node_builder.terraform.lifecycle import state_has_resources, terraform_init
 from vpn_node_builder.terraform.region import set_cloud_region
 
 
@@ -101,6 +106,29 @@ class Deployment:
             session=self.session,
             environ=self.environ,
         )
+
+    def require_own_state(self) -> None:
+        """Stop if the state has a node that was not deployed from this project.
+
+        Two projects with the same name use the same state. Then one project
+        could change or destroy the node of the other. Call this after
+        :meth:`init_terraform`.
+        """
+        if self.recipe.backend not in CLOUD_BACKEND.values() or has_node(self.run_dir):
+            return
+        if state_has_resources(
+            template_dir=self.recipe.template_dir, work_dir=self.run_dir, environ=self.environ
+        ):
+            # With these files, destroy-all would think that the node belongs to this project.
+            shutil.rmtree(self.run_dir / ".terraform", ignore_errors=True)
+            raise VpnNodeBuilderError(
+                f'A node for {self.target.label} with the workspace name "{self.workspace_name}" '
+                "already exists, but this project did not deploy it. Possibly a different "
+                "project has the same name. To deploy a separate node, set a different "
+                f"{WORKSPACE_NAME_ENV} in build-vars.sh. If the node belongs to this project, "
+                "for example because you deleted the .workspace directory, use "
+                '"vpnb deploy-node" with the option --use-existing-state.'
+            )
 
     # --- VM ---
 

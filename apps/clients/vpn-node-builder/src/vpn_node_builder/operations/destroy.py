@@ -46,6 +46,7 @@ def destroy_deployment(target: NodeTarget) -> bool:
         return False
     debug_step(f"init and destroy {target.label}")
     deployment.init_terraform()
+    deployment.require_own_state()
     terraform_destroy(
         template_dir=deployment.recipe.template_dir,
         work_dir=deployment.run_dir,

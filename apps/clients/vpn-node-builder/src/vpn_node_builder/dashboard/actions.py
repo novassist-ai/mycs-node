@@ -73,8 +73,9 @@ ACTIONS = {action.id: action for action in (*NODE_ACTIONS, *WORKSPACE_ACTIONS)}
 # The actions for a node whose first deployment did not succeed.
 _PARTIAL_NODE_ACTIONS = {"plan", "deploy", "error", "reinit", "destroy"}
 
-# These options have no place in the dashboard, which always asks for approval.
-EXCLUDED_OPTIONS = {"destroy-all": {"yes"}}
+# These options have no place in the dashboard. It always asks for approval, and
+# ``--use-existing-state`` is only to repair a project.
+EXCLUDED_OPTIONS = {"destroy-all": {"yes"}, "deploy-node": {"use_existing_state"}}
 
 
 def unavailable_reason(action: Action, node: NodeRecord) -> str | None:

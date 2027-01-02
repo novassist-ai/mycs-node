@@ -27,6 +27,11 @@ Type `yes`. `vpnb` does not accept `y`. The file
 The Docker container did not get the name of your directory. Use the launcher, or
 set `VPNB_WORKSPACE_NAME`.
 
+### `this project did not deploy it`
+
+A different project in your cloud account has the same workspace name. See
+[Workspace name](usage.md#workspace-name).
+
 ### No node types or cloud targets show
 
 The template links are not correct. This occurs when you change between Docker and

@@ -16,6 +16,9 @@ with (home / "calls").open("a") as f:
 if args[0] == "init":
     pathlib.Path(os.environ["TF_DATA_DIR"]).mkdir(parents=True, exist_ok=True)
     print("Terraform has been successfully initialized!")
+elif args[0] == "state":
+    state = home / "terraform.tfstate"
+    print(state.read_text() if state.exists() else "")
 elif args[0] == "output":
     print((home / "output.json").read_text())
 else:

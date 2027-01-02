@@ -104,6 +104,7 @@ def _patch_deploy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, environ: dict
     monkeypatch.setattr(deployment, "resolve_deployment", lambda *a, **k: (validated, run_dir))
     monkeypatch.setattr(deployment, "set_cloud_region", lambda *a, **k: None)
     monkeypatch.setattr(deployment, "terraform_init", record("init"))
+    monkeypatch.setattr(deployment, "state_has_resources", lambda **_: False)
     monkeypatch.setattr(dn, "terraform_plan", record("plan"))
     return run_dir, calls
 

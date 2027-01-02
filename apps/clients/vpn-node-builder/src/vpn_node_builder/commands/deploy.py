@@ -44,6 +44,11 @@ def deploy_node(
         "--show",
         help="Show cloud resources to be created or changed but do not deploy",
     ),
+    use_existing_state: bool = typer.Option(
+        False,
+        "--use-existing-state",
+        help="Continue with a node that exists, but that this project did not deploy",
+    ),
     debug: bool = DEBUG,
     dev: bool = typer.Option(
         False, "--dev", help="Print dependent-recipe input variables while deploying"
@@ -60,6 +65,7 @@ def deploy_node(
                 rebuild=rebuild,
                 no_idle_shutdown=no_idle_shutdown,
                 show=show,
+                use_existing_state=use_existing_state,
                 dev=dev,
             )
         )

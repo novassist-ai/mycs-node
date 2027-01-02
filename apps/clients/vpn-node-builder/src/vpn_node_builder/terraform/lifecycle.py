@@ -123,6 +123,19 @@ def terraform_init(
     )
 
 
+def state_has_resources(
+    *, template_dir: Path, work_dir: Path, environ: MutableMapping[str, str]
+) -> bool:
+    """Return True if the state contains resources. Call ``terraform_init`` first."""
+    debug_step("terraform state pull")
+    pulled = run_terraform(
+        ["state", "pull"], template_dir=template_dir, work_dir=work_dir, environ=environ
+    )
+    # The output is empty if there is no state.
+    state = json.loads(pulled.stdout) if pulled.stdout.strip() else {}
+    return any(resource.get("mode") == "managed" for resource in state.get("resources", []))
+
+
 def _replace_args(resources: Sequence[str]) -> list[str]:
     return [f"-replace={resource}" for resource in resources]
 

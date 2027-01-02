@@ -118,6 +118,16 @@ To use a different name, set `VPNB_WORKSPACE_NAME`.
 > **Caution:** Do not change the workspace name after you deploy a node. `vpnb`
 > cannot find the state of the node with a different name.
 
+Two projects in the same cloud account must have different names. If a different project with the
+same name already has a node of the same type in the region, `deploy-node` and `destroy-node`
+stop, and they do not change that node. Set a different `VPNB_WORKSPACE_NAME` in the
+`build-vars.sh` of the new project. A unique ending of the bucket name is not sufficient, because
+the cloud resources also use the workspace name.
+
+`vpnb` shows the same error if you deleted `.workspace`, or if you use the project on a different
+computer. To continue with your node, run `vpnb deploy-node` with `--use-existing-state`. Use `-s`
+first to examine the changes.
+
 ### State storage
 
 Terraform keeps the state of the nodes in your cloud account. `vpnb` makes the storage at the
@@ -283,6 +293,7 @@ vpnb deploy-node <NODE_TYPE> <CLOUD> [options]
 | `-i`, `--init` | Initializes Terraform again |
 | `-c`, `--clean` | Deletes the local Terraform files, and then initializes Terraform |
 | `-a`, `--no-idle-shutdown` | Keeps the node on when it has no clients |
+| `--use-existing-state` | Continues with a node that this project did not deploy. See [Workspace name](#workspace-name) |
 | `--dev` | Shows the inputs that come from a different node |
 
 > **Caution:** A deploy starts immediately. `vpnb` does not ask for approval of

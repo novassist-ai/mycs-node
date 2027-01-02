@@ -40,6 +40,7 @@ class DeployRequest:
     rebuild: bool = False
     no_idle_shutdown: bool = False
     show: bool = False
+    use_existing_state: bool = False
     dev: bool = False
 
     def command(self, *, debug: bool = False) -> str:
@@ -51,6 +52,7 @@ class DeployRequest:
             "-b": self.rebuild,
             "-a": self.no_idle_shutdown,
             "-s": self.show,
+            "--use-existing-state": self.use_existing_state,
             "--dev": self.dev,
         }
         options = [flag for flag, enabled in flags.items() if enabled]
@@ -78,6 +80,8 @@ def deploy(request: DeployRequest) -> None:
         f"run_dir={run_dir} TF_VAR_name={environ.get('TF_VAR_name')}"
     )
     _init_if_necessary(deployment, request)
+    if not request.use_existing_state:
+        deployment.require_own_state()
 
     replace: list[str] = []
     if request.rebuild or request.upgrade:
