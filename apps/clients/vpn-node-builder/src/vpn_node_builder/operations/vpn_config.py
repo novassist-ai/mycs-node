@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import os
 import platform
 import shutil
 import ssl
@@ -32,6 +33,10 @@ from vpn_node_builder.operations.target import NodeTarget
 # Maximum time to wait for the node, for all files of one command.
 DOWNLOAD_WAIT_SECONDS = 600
 RETRY_SECONDS = 5
+
+# The macOS launcher sets this variable when vpnb runs in Docker. The launcher
+# opens the profile whose path is in the file.
+OPEN_REQUEST_ENV = "VPNB_OPEN_REQUEST"
 
 
 def _wait_reason(exc: Exception) -> str:
@@ -160,18 +165,43 @@ def download_vpn_config(target: NodeTarget, *, user: str, password: str) -> None
         # macOS opens the file in the correct application.
         config = files.download(config_name, configs_dir)
         subprocess.run(["open", str(config)], check=False)
+        if vpn_type == "ipsec":
+            _show_profile_steps()
     elif os_type == "Linux":
         if vpn_type == "openvpn":
             _download_tunnelblick(files, configs_dir)
-        files.download(config_name, configs_dir)
+        config = files.download(config_name, configs_dir)
         if vpn_type == "ipsec":
             files.download(f"{user}.p12", configs_dir)
         _show_files(files, configs_dir, vpn_type)
+        request = os.environ.get(OPEN_REQUEST_ENV)
+        if vpn_type == "ipsec" and request:
+            project = deployment.recipe.workspace.working_dir
+            _request_open(Path(request), config.relative_to(project))
+            _show_profile_steps()
     else:
         raise VpnNodeBuilderError(
             "Unable to determine OS type for VPN download. "
             f"Download manually from {files.url}"
         )
+
+
+def _request_open(request: Path, profile: Path) -> None:
+    """Tell the macOS launcher to open ``profile``, a path in the project."""
+    # The launcher must not read an incomplete file.
+    incomplete = request.with_suffix(".tmp")
+    incomplete.write_text(profile.as_posix(), encoding="utf-8")
+    incomplete.replace(request)
+
+
+def _show_profile_steps() -> None:
+    """macOS opens a profile, but only the user can install it."""
+    emit(
+        "\nmacOS opens the VPN profile. To install it, go to System Settings > General > "
+        "Device Management and double-click the profile. In older versions of macOS, "
+        "search for Profiles in the settings.\n",
+        markup=False,
+    )
 
 
 def _web_host(output: dict[str, Any]) -> str:

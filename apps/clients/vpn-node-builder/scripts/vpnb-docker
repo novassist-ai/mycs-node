@@ -106,11 +106,49 @@ fi
 # workspace name (the /work mount hides the real folder name).
 workspace_name="$(basename "$(pwd)")"
 
-exec docker run --privileged --rm \
-  ${extra_args[@]+"${extra_args[@]}"} \
-  -p 4495:4495 -p 4495:4495/udp \
-  -e "VPNB_WORKSPACE_NAME=${VPNB_WORKSPACE_NAME:-${workspace_name}}" \
-  -v "$(pwd):/work" \
-  -w /work \
-  "${IMAGE}" \
-  "$@"
+docker_run=(
+  docker run --privileged --rm
+  ${extra_args[@]+"${extra_args[@]}"}
+  -p 4495:4495 -p 4495:4495/udp
+  -e "VPNB_WORKSPACE_NAME=${VPNB_WORKSPACE_NAME:-${workspace_name}}"
+  -v "$(pwd):/work"
+  -w /work
+)
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  exec "${docker_run[@]}" "${IMAGE}" "$@"
+fi
+
+# A container cannot open a file on the Mac. Thus, vpnb writes the path of a
+# downloaded VPN profile to a shared directory, and this script opens the profile.
+open_dir=$(mktemp -d "${TMPDIR:-/tmp}/vpnb-open.XXXXXX")
+request="${open_dir}/request"
+
+open_requested_profile() {
+  local profile
+  [[ -f "${request}" ]] || return 0
+  profile=$(cat "${request}")
+  rm -f "${request}"
+  # Open only a VPN profile of this project, and no other file.
+  case "${profile}" in
+    *..*) return 0 ;;
+    configs/*.mobileconfig) ;;
+    *) return 0 ;;
+  esac
+  if [[ -f "${profile}" && ! -L "${profile}" ]]; then
+    open "./${profile}" || true
+  fi
+}
+
+# The dashboard stays open after a download. Do not wait until it ends.
+(while sleep 1; do open_requested_profile; done) </dev/null >/dev/null 2>&1 &
+watcher=$!
+trap 'kill "${watcher}" 2>/dev/null || true; rm -rf "${open_dir}"' EXIT
+
+code=0
+"${docker_run[@]}" \
+  -e VPNB_OPEN_REQUEST=/run/vpnb-open/request \
+  -v "${open_dir}:/run/vpnb-open" \
+  "${IMAGE}" "$@" || code=$?
+open_requested_profile
+exit "${code}"

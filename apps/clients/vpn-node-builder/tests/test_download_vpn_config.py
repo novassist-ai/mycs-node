@@ -81,10 +81,8 @@ def test_stops_at_the_deadline(server, tmp_path: Path) -> None:
     assert not (tmp_path / "f").exists()
 
 
-@pytest.mark.parametrize(("vpn_type", "tunnel"), [("openvpn", True), ("ipsec", False)])
-def test_client_tunnel_is_only_for_openvpn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vpn_type: str, tunnel: bool
-) -> None:
+def _download_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vpn_type: str) -> list[str]:
+    """Download the files of a node of the project "proj". Return their names."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     (run_dir / "output.json").write_text(
@@ -110,6 +108,29 @@ def test_client_tunnel_is_only_for_openvpn(
 
     monkeypatch.setattr(dl, "_download", fake)
     dl.download_vpn_config(NODE, user="user1", password="pw")
+    return names
+
+
+@pytest.mark.parametrize("vpn_type", ["openvpn", "ipsec"])
+def test_macos_launcher_opens_only_the_ipsec_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, vpn_type: str
+) -> None:
+    request = tmp_path / "request"
+    monkeypatch.setenv(dl.OPEN_REQUEST_ENV, str(request))
+    _download_all(tmp_path, monkeypatch, vpn_type)
+    is_profile = vpn_type == "ipsec"
+    assert request.exists() == is_profile
+    assert ("Device Management" in capsys.readouterr().out) == is_profile
+    if is_profile:
+        assert request.read_text() == "configs/n/proj-aws-us-east-1.mobileconfig"
+
+
+@pytest.mark.parametrize(("vpn_type", "tunnel"), [("openvpn", True), ("ipsec", False)])
+def test_client_tunnel_is_only_for_openvpn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vpn_type: str, tunnel: bool
+) -> None:
+    monkeypatch.delenv(dl.OPEN_REQUEST_ENV, raising=False)
+    names = _download_all(tmp_path, monkeypatch, vpn_type)
     config = "proj-aws-us-east-1"
     assert names == (
         ["client_tunnel", "openvpn-config.tunnelblick.zip", f"{config}.ovpn"]

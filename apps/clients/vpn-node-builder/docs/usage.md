@@ -362,6 +362,16 @@ If the node does not accept the password, the command stops immediately.
 If the node uses OpenVPN and hides the traffic, the command also downloads the
 `client_tunnel` script.
 
+On macOS, the command also opens the `.mobileconfig` profile of an IPsec node. macOS does
+not permit a program to install a profile. To install it:
+
+1. Go to **System Settings > General > Device Management**. In older versions of macOS,
+   search for **Profiles** in the settings.
+2. In the **Downloaded** section, double-click the profile.
+3. Examine the profile, and then install it.
+
+If you use Docker without the launcher, open the file from `configs/<node_name>/`.
+
 ### `start-tunnel`
 
 ```bash

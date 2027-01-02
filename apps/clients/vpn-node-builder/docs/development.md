@@ -138,6 +138,7 @@ For `ci` and `prod`, AWS credentials are necessary.
 | `EXT_COOKBOOK_PATH` | The path of external cookbooks |
 | `VPNB_WORKSPACE_NAME` | The workspace name |
 | `VPNB_SKIP_EULA` | `1` skips the license question. Use this only for tests. |
+| `VPNB_OPEN_REQUEST` | The file in which `vpnb` in Docker asks the macOS launcher to open a VPN profile. The launcher sets it. |
 | `VPNB_IMAGE` or `VPN_NODE_BUILDER_IMAGE` | The full name of the Docker image, for the launcher |
 | `VPNB_REGISTRY_IMAGE` | The Docker image name without the tag, for the launcher |
 
