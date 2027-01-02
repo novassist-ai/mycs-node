@@ -31,6 +31,7 @@ The Python CLI has these packages:
 | `operations` | The work of each command, for `commands` and `dashboard` |
 | `core` | Paths, workspace, configuration files, license and VPN type rules |
 | `cloud` | Credentials, regions, node status and power control |
+| `router` | The SSH connection to the router, and the script that runs on it |
 | `terraform` | State storage and Terraform commands |
 | `ui` | Tables and error messages |
 
@@ -92,6 +93,7 @@ directory.
 ├── build-vars.sh
 ├── configs/<node_name>/              VPN client files
 └── .workspace/
+    ├── router/                       Address, SSH key, host key and backups of the router
     ├── templates/                    Links to the recipes
     └── run/
         ├── eula_accepted
@@ -138,6 +140,34 @@ Terraform. The check does not apply to `destroy-node`. Thus, you can always
 destroy a node.
 
 WireGuard stays in the recipes and in the node image for other MyCS clients.
+
+## Router
+
+`operations/router.py` has the operations, and `router/router.sh` does the work on the router.
+For each operation, `vpnb` sends the script through SSH and runs one function of it. Files and
+keys go through the input of SSH. Thus, they are not in a command line.
+
+The router keeps the truth in `/etc/vpnb`: the configured nodes and the active node. The project
+keeps only the connection data, and the nodes to remove when the router answers again.
+
+| Part of the router | Use |
+|--------------------|-----|
+| Network `vpnb0` (`proto xfrm`) | The tunnel interface. strongSwan gives it the address |
+| Routing table 7667 | The default route through the tunnel |
+| Rules 500 to 502 for the LAN | Local networks, then table 7667, then `unreachable`. Thus, nothing goes around the tunnel |
+| Firewall zone `vpnb` | NAT for the LAN traffic |
+| Firewall redirect `vpnb-dns` | Sends DNS queries of the LAN to the DNS server of the node |
+| `/etc/swanctl/conf.d/vpnb-*.conf` | One connection for each node |
+| Service `vpnb` | Starts the tunnel again after a restart of the router or the node |
+
+Rules 500 to 502 and the redirect exist only while the router is connected. All names start with
+`vpnb`, and `cmd_remove` deletes them.
+
+An operation that changes a node calls `router.release` first, because the computer that runs
+Terraform can be behind the tunnel. After a destroy or a rebuild, `router.forget` removes the
+configuration. A router problem shows a caution but does not stop these operations.
+
+The proposals in `router/profile.py` must agree with `configure_strongswan` in the node image.
 
 ## Checks
 

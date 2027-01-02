@@ -42,6 +42,16 @@ pytest
 ruff check src tests
 ```
 
+If you change `src/vpn_node_builder/router` or `operations/router.py`, also test with real
+OpenWrt systems. This test needs Docker, and takes some minutes:
+
+```bash
+VPNB_OPENWRT_TESTS=1 pytest tests/test_router_openwrt.py
+```
+
+The test uses OpenWrt 21.02, 24.10 and 25.12. It has no strongSwan and no IPsec kernel
+modules. Thus, also test a real tunnel with a real router before a release.
+
 The tests also examine the recipes. They make sure that:
 
 - Each recipe uses a relative module path.

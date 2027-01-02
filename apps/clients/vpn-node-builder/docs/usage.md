@@ -7,6 +7,7 @@ This document tells you how to use `vpnb`. To install it, see
 - [Configuration files](#configuration-files)
 - [Workspace name](#workspace-name)
 - [Dashboard](#dashboard)
+- [Router](#router)
 - [Commands](#commands)
 
 ## Usual procedure
@@ -262,6 +263,72 @@ because an interruption can damage the Terraform state.
 With the Docker launcher, only one `vpnb` can run at a time, because each one uses port
 4495. Close the dashboard before you run a direct command in a different terminal.
 
+## Router
+
+`vpnb` can connect the LAN of a router to an IPsec node. Then all devices in the LAN use the VPN
+without a VPN client. Each project can have one router.
+
+The router must use OpenWrt, for example a GL.iNet router, and have SSH with the user `root`.
+Other Linux routers and OpenVPN nodes are not supported.
+
+### Set up the router
+
+1. Connect your computer to the LAN or the main Wi-Fi of the router.
+2. In the dashboard, select **Set up the router**.
+3. Type the address and the root password of the router, and select **Configure**.
+4. Make sure that the host key is the key of your router.
+5. If `vpnb` asks for it, restart the router.
+
+`vpnb` uses the password only to install an SSH key, and does not save it. Before the first
+change, it saves a backup of the router configuration in `.workspace/router`. The backup
+contains passwords.
+
+`vpnb` installs `strongswan-full`, `ip-full` and `xfrm` if they are missing. It stops if the
+installation would change a package that the router already has. It does not change the
+administration page or the VPN settings of the router manufacturer. It also does not use a
+switch on the router.
+
+### Connect the router to a node
+
+1. Select the node, and then **Configure the router VPN**. Select a VPN user. Use a user that
+   only the router has. You can do this for each node.
+2. Select **Connect the router**. If the router is connected to a different node, `vpnb`
+   disconnects it from that node first.
+
+While the router is connected:
+
+- All IPv4 and DNS traffic of the LAN goes through the node. IPv6 to the internet is blocked.
+  Guest networks use the normal connection.
+- If the tunnel stops, the LAN has no internet connection until the tunnel starts again. To go
+  back to the normal connection, select **Disconnect the router**.
+- The router connects again after a restart.
+- **The node does not stop when it is idle.** This can cost money.
+
+Before `vpnb` stops, starts, deploys or destroys the node, it disconnects the router from it.
+Connect the router again after the operation. When you destroy or rebuild a node, `vpnb` also
+removes its VPN from the router. If the router does not answer, `vpnb` does this later.
+
+**Remove the router** deletes everything that `vpnb` added to the router, but not the packages.
+
+### Router commands
+
+```bash
+vpnb setup-router 192.168.1.1
+vpnb configure-router <NODE_TYPE> <CLOUD> -r <REGION> -u <USER>
+vpnb connect-router <NODE_TYPE> <CLOUD> -r <REGION>
+vpnb show-router
+vpnb disconnect-router
+vpnb remove-router
+```
+
+| Option | Function |
+|--------|----------|
+| `setup-router --port`, `--lan` | The SSH port, and the OpenWrt network that uses the VPN (`lan`) |
+| `setup-router --restart` | Restarts the router without a question, if this is necessary |
+| `setup-router -y` | Accepts the host key without a question |
+| `configure-router -p` | The VPN password. The default is the password in `build-vars.sh` |
+| `remove-router --force` | Also forgets a router that does not answer |
+
 ## Commands
 
 | Command | Function |
@@ -276,6 +343,9 @@ With the Docker launcher, only one `vpnb` can run at a time, because each one us
 | [`ssh-node`](#start-node-stop-node-and-ssh-node) | Connects to a node with SSH |
 | [`download-vpn-config`](#download-vpn-config) | Downloads the VPN client files |
 | [`start-tunnel`](#start-tunnel) | Starts a tunnel that hides VPN traffic |
+| [`setup-router`](#router), `show-router`, `remove-router` | Sets up, shows or removes the router |
+| [`configure-router`](#router) | Installs the VPN of a node on the router |
+| [`connect-router`](#router), `disconnect-router` | Connects the router to a node, or disconnects it |
 | [`reinit-node`](#reinit-node) | Initializes Terraform again |
 | [`destroy-node`](#destroy-node) | Destroys a node |
 | [`destroy-all`](#destroy-all) | Destroys all nodes and the state storage |

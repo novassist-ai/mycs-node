@@ -77,6 +77,51 @@ This applies to `vagrant-vbox` and `docker`. From the repository root, run:
 ./apps/clients/vpn-node-builder/scripts/build-utils.sh :dev:clean-all:
 ```
 
+## Router
+
+### `There is no SSH server at ...`
+
+- Connect the computer to the LAN or the main Wi-Fi of the router, not to the guest network.
+- Disconnect the VPN on the computer.
+- Make sure that SSH is on in the settings of the router.
+- On a Mac, go to **System Settings > Privacy & Security > Local Network** and permit Docker.
+
+### The host key is not the key that you approved
+
+The router was reset, or a different device has its address. If you know the cause, use
+**Remove the router** and then set up the router again.
+
+### `The router has a different VPN`
+
+`vpnb` does not change a VPN that it did not make. Turn off the VPN in the administration page
+of the router, or remove the other IPsec configuration. Then try again.
+
+### `The installation would change packages that the router already has`
+
+`vpnb` stops, because such a change can damage the software of the router manufacturer. Update
+the firmware of the router with the instructions of the manufacturer, and then try again.
+
+### The status is `no tunnel to ...`
+
+The node does not answer, and the LAN has no internet connection. The router tries again every
+20 seconds. If the node is off, select **Disconnect the router**, and then start the node. To see
+the messages of the router, run `logread -e vpnb` on the router.
+
+If a router upgrade deleted the packages, set up the router again.
+
+### The LAN has no internet connection and you cannot use `vpnb`
+
+Connect to the router with SSH and run:
+
+```bash
+(cat /etc/vpnb/router.sh; echo cmd_disconnect) | sh -s
+```
+
+### The tunnel starts, but large pages do not load
+
+Some routers have a hardware acceleration that does not operate with IPsec. On a GL.iNet router,
+turn off **Network Acceleration**, or select its software mode.
+
 ## VPN
 
 ### `The node did not accept the password`
