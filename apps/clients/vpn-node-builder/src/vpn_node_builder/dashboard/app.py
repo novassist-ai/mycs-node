@@ -142,10 +142,11 @@ class Dashboard(App[None]):
             yield ActionList(id="actions")
             with Vertical(id="right"):
                 yield OutputPane(id="output")
-                with Horizontal(id="approval"):
+                with Vertical(id="approval"):
                     yield Label(id="approval-text", markup=False)
-                    yield Button("Deploy", id="approve", variant="warning", compact=True)
-                    yield Button("Cancel", id="reject", compact=True)
+                    with Horizontal():
+                        yield Button("Deploy", id="approve", variant="warning", compact=True)
+                        yield Button("Cancel", id="reject", compact=True)
         yield Footer()
 
     def on_mount(self) -> None:

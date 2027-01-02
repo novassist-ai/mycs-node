@@ -143,6 +143,20 @@ def test_plan_then_deploy(tmp_path, monkeypatch) -> None:
         assert "plan line 59" in s.text()
         assert "Full log: .workspace/run/sandbox/aws/us-east-1/plan.log" in s.text()
         assert not any("apply" in call for call in s.calls())
+        # The question is in the border of the output pane, and stays there when the plan scrolls.
+        pane = s.app.query_one("#right")
+        assert "plan sandbox/aws/us-east-1: complete" in str(pane.border_title)
+        for key in ("end", "home"):
+            await s.pilot.press(key)
+            await s.pilot.pause()
+            assert pane.content_region.contains_region(s.app.approval.region)
+            assert s.app.approval.region.y >= s.app.output.region.bottom
+        # The buttons must also be fully visible in a small terminal.
+        await s.pilot.resize_terminal(80, 24)
+        await s.pilot.pause()
+        for name in ("#approve", "#reject"):
+            button = s.app.query_one(name)
+            assert s.app.approval.content_region.contains_region(button.region)
         await s.pilot.click("#approve")
         await s.until(lambda: "apply line 59" in s.text())
         await s.ready()
@@ -217,7 +231,7 @@ def test_scroll_up_pauses_and_bottom_resumes(tmp_path, monkeypatch) -> None:
             assert position < output.max_scroll_y
             await add_lines()
             assert output.scroll_y == position
-            assert "paused" in str(output.border_subtitle)
+            assert "paused" in str(output.parent.border_subtitle)
             await s.pilot.press("f")
             await s.pilot.pause()
             assert output.scroll_y == output.max_scroll_y

@@ -184,8 +184,8 @@ continue, go back to the bottom or push `f`.
 The dashboard shows the direct command for each operation. You can copy this command into
 a script.
 
-After a plan, a line below the output asks if you want to deploy it. You can read the plan
-before you answer. The deploy calculates the changes again. Thus, if the cloud changed after
+After a plan, the bottom of the output pane asks if you want to deploy it. The question
+stays visible while you scroll through the plan. The deploy calculates the changes again. Thus, if the cloud changed after
 the plan, the deploy can do other changes. To rebuild or destroy a node, you must type the name of its region. To
 destroy all nodes, you must type the workspace name.
 

@@ -3,15 +3,17 @@
 #nodes { height: auto; min-height: 5; max-height: 12; }
 #body { height: 1fr; }
 #actions { width: 42; height: 100%; }
-#right { width: 1fr; }
+#right { width: 1fr; height: 100%; background: $surface; }
 #output { height: 1fr; }
-#nodes, #actions, #output { border: round $primary; }
-#nodes:focus, #actions:focus, #output:focus { border: round $accent; }
+#nodes, #actions, #right { border: round $primary; }
+#nodes:focus, #actions:focus, #right:focus-within { border: round $accent; }
 #body.wide #actions { display: none; }
 
-#approval { height: 1; background: $warning-muted; padding: 0 1; }
-#approval Label { width: auto; margin-right: 2; }
-#approval Button { margin-right: 2; }
+/* The question is in the output pane, below the plan. It does not scroll. */
+#approval { height: auto; margin-top: 1; background: $warning-muted; padding: 0 1; }
+#approval Label { width: 100%; }
+#approval Horizontal { height: 1; }
+#approval Button { min-width: 12; margin-right: 2; }
 
 Dialog { align: center middle; }
 .dialog {

@@ -6,13 +6,17 @@ from collections import deque
 from typing import Any
 
 from textual.reactive import reactive
+from textual.widget import Widget
 from textual.widgets import RichLog
 
 MAX_LINES = 20_000
 
 
 class OutputPane(RichLog):
-    """A log that follows the newest line until the user scrolls up."""
+    """A log that follows the newest line until the user scrolls up.
+
+    The parent has the border, thus it can show other widgets in the same pane.
+    """
 
     status: reactive[str] = reactive("no operation")
 
@@ -88,5 +92,7 @@ class OutputPane(RichLog):
         self._pause()
 
     def _show_state(self) -> None:
-        self.border_title = f"Output: {self.status}"
-        self.border_subtitle = f"auto-scroll {'on' if self.auto_scroll else 'paused'}"
+        if not isinstance(self.parent, Widget):
+            return
+        self.parent.border_title = f"Output: {self.status}"
+        self.parent.border_subtitle = f"auto-scroll {'on' if self.auto_scroll else 'paused'}"
