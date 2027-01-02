@@ -176,11 +176,8 @@ def router_problem(
         return None
     if status is None:
         return router.NO_ROUTER
-    if action.id == "router_disconnect":
-        if status.state in {router.NOT_REACHABLE, router.SIGN_IN_FAILED}:
-            return f"the router is {status.state}"
-        if status.active is None:
-            return "the router is not connected to a node"
+    # The status can be old or incomplete, for example when the tunnel has a problem. Thus,
+    # the other actions are always possible. To disconnect two times does no damage.
     return None
 
 

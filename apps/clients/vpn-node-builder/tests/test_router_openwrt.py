@@ -147,6 +147,18 @@ def test_full_life_of_a_router(
     print(firewall if "172.16.31.253" not in firewall else "")
     assert "172.16.31.253" in firewall
     assert device.sh("pgrep -f 'router.sh watch'")
+    device.sh("echo '1 00:00:00:00:00:01 172.17.99.9 mac *' > /tmp/dhcp.leases")
+
+    # The checks of the connection. There is no real DNS server.
+    capsys.readouterr()
+    router.show_status()
+    checks = capsys.readouterr().out
+    print(checks)
+    assert "1300 bytes: ok" in checks
+    assert "Firewall, address of the tunnel: ok" in checks
+    assert "Firewall, DNS of the LAN: ok" in checks
+    assert "1.1.1.1 from 172.17.99.9 dev vpnb0" in " ".join(checks.split())
+    assert "498:" not in device.rules()
 
     # The service starts the tunnel again.
     device.sh("rm /usr/fake/up")
@@ -172,6 +184,12 @@ def test_full_life_of_a_router(
     assert router.read_status(workspace).state == router.READY
     assert "501:" not in device.rules() and "502:" not in device.rules()
     device.sh("rm /usr/fake/no-answer")
+
+    # Disconnect also removes the LAN rules that the network service leaves.
+    router.connect(EAST)
+    device.sh("ip rule add unreachable from 10.9.9.0/24 priority 502")
+    router.disconnect()
+    assert "501:" not in device.rules() and "502:" not in device.rules()
 
     # An operation on the node disconnects the router first.
     router.connect(EAST)

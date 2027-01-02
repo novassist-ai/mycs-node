@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -309,6 +310,10 @@ class Dashboard(App[None]):
     @work(thread=True)
     def _read_nodes(self, workspace: WorkspaceContext) -> None:
         problem = ""
+        # Without an internet connection, the clouds need minutes to fail. The router can be
+        # the cause. Thus, do not wait for the clouds before the router.
+        router_thread = threading.Thread(target=self._read_router, args=(workspace,), daemon=True)
+        router_thread.start()
         with capture_output(lambda _: None):
             environ = load_soft_environ(workspace.working_dir)
             try:
@@ -321,9 +326,12 @@ class Dashboard(App[None]):
             except Exception as exc:  # noqa: BLE001 - the dashboard must stay open
                 problem = error_text(exc).splitlines()[0]
                 self._from_thread(self._status_is_unknown)
-            # The router can need some seconds. The nodes are already on the screen.
-            self._from_thread(self._show_router, self._router_status(workspace))
+        router_thread.join()
         self._from_thread(self._refresh_ended, problem)
+
+    def _read_router(self, workspace: WorkspaceContext) -> None:
+        with capture_output(lambda _: None):
+            self._from_thread(self._show_router, self._router_status(workspace))
 
     def _router_status(self, workspace: WorkspaceContext) -> router.RouterStatus | None:
         """Read the status of the router. A problem must not stop the dashboard."""
@@ -335,11 +343,16 @@ class Dashboard(App[None]):
 
     def _show_router(self, status: router.RouterStatus | None) -> None:
         self.router = status
-        self.table.router_node = next(
-            (target for target in self.table.records if status and status.is_active(target)), None
-        )
-        self.table.show(list(self.table.records.values()))
+        self._show_table(list(self.table.records.values()))
         self._show_actions()
+
+    def _show_table(self, found: list[NodeRecord]) -> None:
+        """Show the nodes, and mark the node that the router uses."""
+        targets = (nodes.target_of(node) for node in found)
+        self.table.router_node = next(
+            (target for target in targets if self.router and self.router.is_active(target)), None
+        )
+        self.table.show(found)
 
     def _from_thread(self, callback: Callable[..., Any], *args: Any) -> None:
         if self.is_running:
@@ -347,13 +360,13 @@ class Dashboard(App[None]):
 
     def _show_nodes(self, found: list[NodeRecord], environ: dict[str, str]) -> None:
         self.environ = environ
-        self.table.show(found)
+        self._show_table(found)
         self._show_title()
         self._show_actions()
 
     def _status_is_unknown(self) -> None:
         """Keep the last known nodes, but do not show an old status."""
-        self.table.show(
+        self._show_table(
             [
                 replace(node, state="unknown") if node.deployed else node
                 for node in self.table.records.values()

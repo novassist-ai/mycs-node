@@ -117,6 +117,51 @@ cmd_status() {
   return 0
 }
 
+# The DNS server that the LAN uses while the router is connected.
+lan_dns() { uci -q get firewall.vpnb_dns.dest_ip; }
+
+# The address of a device in the LAN.
+lan_client() { awk 'NR == 1 { print $3 }' /tmp/dhcp.leases 2>/dev/null; }
+
+# Print one line for each part of the connection that can have a problem.
+cmd_check() {
+  active=$(active_node)
+  [ -n "$active" ] || { say "The router is not connected to a node."; return 0; }
+  lan=$(cat "$VPNB_DIR/lan")
+  swanctl --list-sas --ike "$active" 2>/dev/null | grep -E 'ESTABLISHED|established|INSTALLED| in | out '
+  say "Tunnel address: $(ip -4 address show dev $DEVICE 2>/dev/null | awk '$1 == "inet" { printf "%s ", $2 }')"
+  for size in 56 1300; do
+    if ping -c 2 -W 4 -s $size -I "$DEVICE" 1.1.1.1 >/dev/null 2>&1; then result=ok; else result=FAILED; fi
+    say "Internet through the tunnel, $size bytes: $result"
+  done
+
+  client=$(lan_client)
+  if [ -n "$client" ]; then
+    say "Route of the LAN device $client: $(ip route get 1.1.1.1 from "$client" iif "$(lan_device)" 2>&1 | head -n 1)"
+  fi
+  dns=$(lan_dns)
+  # The router itself does not use the tunnel. Thus, it needs a rule for this test.
+  [ -z "$dns" ] || ip rule add to "$dns" lookup $TABLE priority 498 2>/dev/null
+  if [ -n "$dns" ] && nslookup example.com "$dns" >/dev/null 2>&1; then result=ok; else result=FAILED; fi
+  [ -z "$dns" ] || ip rule del to "$dns" lookup $TABLE priority 498 2>/dev/null
+  say "DNS server ${dns:-(none)}: $result"
+
+  rules=$(iptables-save 2>/dev/null; nft list ruleset 2>/dev/null)
+  echo "$rules" | grep -iE "masquerade" | grep -qE "vpnb" && result=ok || result=MISSING
+  say "Firewall, address of the tunnel: $result"
+  [ -n "$dns" ] && echo "$rules" | grep -qiE "dnat.*$dns" && result=ok || result=MISSING
+  say "Firewall, DNS of the LAN: $result"
+  say "Network acceleration: software=$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)" \
+    "hardware=$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)"
+  logread -e vpnb 2>/dev/null | tail -n 5
+  return 0
+}
+
+lan_device() {
+  ubus call "network.interface.$lan" status 2>/dev/null \
+    | sed -n 's/.*"l3_device": "\([^"]*\)".*/\1/p' | head -n 1
+}
+
 # --- Set up ---
 
 # Print a backup of the configuration of the router.
@@ -400,12 +445,19 @@ END
     /etc/init.d/network reload >/dev/null 2>&1
     wait_for 20 has_lan_rules
   } || return 1
+  forget_connections
   say "DNS server: $dns"
 }
 
 has_lan_rules() {
   ip rule show | grep -q '^501:' && ip rule show | grep -q '^502:.*unreachable'
 }
+
+has_no_lan_rules() { ! ip rule show | grep -qE "^50[12]:.*(lookup $TABLE|unreachable)"; }
+
+# Connections from before the change have the wrong address. Without this, they wait for a
+# long time, and some can go around the tunnel.
+forget_connections() { echo f 2>/dev/null > /proc/net/nf_conntrack; } 2>/dev/null
 
 unroute_lan() {
   for name in vpnb_local_rule vpnb_local_rule6 vpnb_block_rule vpnb_block_rule6 vpnb_tunnel; do
@@ -416,6 +468,13 @@ unroute_lan() {
   uci commit firewall
   reload_network
   reload_firewall
+  # The LAN has no internet connection while these rules exist.
+  wait_for 10 has_no_lan_rules || {
+    for family in -4 -6; do
+      for priority in 500 501 502; do ip $family rule del priority $priority 2>/dev/null; done
+    done
+  }
+  forget_connections
 }
 
 # cmd_connect <node>: also disconnect from the previous node.

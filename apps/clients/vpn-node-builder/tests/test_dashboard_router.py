@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from tests.test_dashboard import NODE, Session, _disabled, dashboard_test
 from vpn_node_builder.core.errors import VpnNodeBuilderError
 from vpn_node_builder.dashboard.dialogs import ConfirmDialog, MessageDialog, VpnUserDialog
 from vpn_node_builder.dashboard.router_dialog import RouterDialog
-from vpn_node_builder.operations import router
+from vpn_node_builder.operations import nodes, router
 from vpn_node_builder.operations.deploy import DeployRequest
 from vpn_node_builder.router.config import RouterFiles, RouterSettings
 from vpn_node_builder.router.ssh import HostKey
@@ -199,7 +200,8 @@ def test_reasons_of_the_node_actions(tmp_path, monkeypatch, fake) -> None:
         assert "the node is not on" in await reason()
         fake.set(router.NOT_REACHABLE, _this())
         assert "not ready (not reachable)" in await reason()
-        assert "not reachable" in _reason(s, "router_disconnect")
+        # The status can be old. Thus, the user can always try to disconnect.
+        assert "router_disconnect" not in _disabled(s)
         s.app.action_start("router_remove")
         await s.pilot.pause()
         s.app.screen.query_one("#yes", Button).press()
@@ -233,6 +235,33 @@ def test_deploy_disconnects_the_router_first_and_a_rebuild_removes_the_vpn(
         await s.until(lambda: len(fake.calls) == 2)
         await s.ready()
         assert fake.calls == [("release", False), ("forget", True)]
+
+    dashboard_test(tmp_path, monkeypatch, steps)
+
+
+def test_router_status_does_not_wait_for_the_clouds(tmp_path, monkeypatch, fake) -> None:
+    async def steps(s: Session) -> None:
+        await s.ready()
+        fake.set(router.CONNECTED, _this(), active=_this())
+        internet = threading.Event()
+        read = nodes.nodes_with_status
+
+        def without_internet():
+            internet.wait(20)
+            return read()
+
+        monkeypatch.setattr(nodes, "nodes_with_status", without_internet)
+        s.app.refresh_nodes()
+        try:
+            await s.until(lambda: s.app.router and s.app.router.state == router.CONNECTED)
+            assert "router_disconnect" not in _disabled(s)
+            s.app.action_start("router_disconnect")
+            await s.until(lambda: fake.calls)
+            assert fake.calls == [("disconnect", {})]
+        finally:
+            internet.set()
+        await s.ready()
+        assert s.app.table.router_node == NODE
 
     dashboard_test(tmp_path, monkeypatch, steps)
 

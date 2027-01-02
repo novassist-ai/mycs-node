@@ -109,6 +109,22 @@ the messages of the router, run `logread -e vpnb` on the router.
 
 If a router upgrade deleted the packages, set up the router again.
 
+### The router is connected, but the LAN has no internet connection
+
+Select **Show the router status**, or run `vpnb show-router`. While the router is connected, this
+also examines the tunnel, the route of a LAN device, the DNS server and the firewall. Find the
+first line with `FAILED` or `MISSING`:
+
+- **Internet through the tunnel, 56 bytes**: The node does not send the traffic to the internet.
+- **Internet through the tunnel, 1300 bytes**: Only small packets go through. See
+  [this section](#the-tunnel-starts-but-large-pages-do-not-load).
+- **DNS server**: The node does not answer DNS queries.
+- **Firewall**: Disconnect the router, and set up the router again.
+
+If all lines are `ok`, turn off the VPN and the private DNS settings of the LAN device.
+
+You can always select **Disconnect the router**, also when the status is not correct.
+
 ### The LAN has no internet connection and you cannot use `vpnb`
 
 Connect to the router with SSH and run:

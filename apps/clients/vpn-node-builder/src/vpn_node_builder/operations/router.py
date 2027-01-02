@@ -221,6 +221,9 @@ def show_status() -> None:
         emit("This project has no router.")
         return
     _print_status(status)
+    if status.active:
+        emit("\nChecking the connection...")
+        _open(workspace).run(["cmd_check"], show=True)
 
 
 def _print_status(status: RouterStatus) -> None:
