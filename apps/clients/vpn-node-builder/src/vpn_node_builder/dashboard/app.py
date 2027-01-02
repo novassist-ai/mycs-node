@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -30,10 +31,12 @@ from vpn_node_builder.core.eula import (
     should_skip_eula,
 )
 from vpn_node_builder.core.output import capture_output
+from vpn_node_builder.core.paths import running_in_docker
 from vpn_node_builder.core.process import run_interactive
 from vpn_node_builder.core.version import resolve_version
 from vpn_node_builder.core.vpn_type import TUNNEL_TYPES
 from vpn_node_builder.core.workspace import (
+    WORKSPACE_NAME_ENV,
     WorkspaceContext,
     clouds_enabled,
     clouds_with_regions,
@@ -83,6 +86,16 @@ def _ignore_interrupt() -> Iterator[None]:
 
 def _has_control_files(directory: Path) -> bool:
     return all((directory / name).is_file() for name in CONTROL_FILENAMES)
+
+
+def _shown_directory(directory: Path) -> str:
+    """Return the directory as the user knows it.
+
+    In Docker the path is always ``/work``. The launcher gives only the name of
+    the directory on the computer of the user.
+    """
+    name = os.environ.get(WORKSPACE_NAME_ENV, "").strip()
+    return name if name and running_in_docker() else str(directory)
 
 
 class Dashboard(App[None]):
@@ -154,7 +167,7 @@ class Dashboard(App[None]):
         if find_working_dir(self.cwd) is None and not has_files:
             self.push_screen(
                 ConfirmDialog(
-                    f"This directory is not a vpnb project:\n\n  {self.cwd}\n\n"
+                    f"This directory is not a vpnb project:\n\n  {_shown_directory(self.cwd)}\n\n"
                     "Do you want to make the configuration files here?",
                     yes="Create the files",
                     no="Quit",

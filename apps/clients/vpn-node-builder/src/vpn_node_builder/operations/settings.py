@@ -213,7 +213,8 @@ def _key_file_path(workspace: WorkspaceContext, name: str) -> str:
     path = workspace.working_dir / Path(name).expanduser()
     if not path.is_file():
         raise VpnNodeBuilderError(
-            f"There is no Google key file at {path}. Put the file in the project directory."
+            f'There is no Google key file "{name}". Put the file in the project directory, '
+            "and type only its name."
         )
     return str(path)
 

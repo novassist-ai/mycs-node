@@ -88,6 +88,11 @@ def dashboard_test(
     asyncio.run(run())
 
 
+def _make_empty(project: Path) -> None:
+    for path in list(project.iterdir()):
+        path.unlink()
+
+
 def test_each_command_and_option_is_in_the_dashboard() -> None:
     """Add a new command or option to ``dashboard/actions.py`` too."""
     offered: dict[str, set[str]] = {}
@@ -523,11 +528,22 @@ def test_a_new_directory_changes_only_after_a_yes(tmp_path, monkeypatch, accept:
             await s.pilot.pause()
             assert list(s.project.iterdir()) == []
 
-    def empty(project: Path) -> None:
-        for path in list(project.iterdir()):
-            path.unlink()
+    dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=_make_empty)
 
-    dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=empty)
+
+@pytest.mark.parametrize("in_docker", [True, False])
+def test_a_new_directory_has_the_name_that_the_user_knows(
+    tmp_path, monkeypatch, in_docker: bool
+) -> None:
+    monkeypatch.setattr("vpn_node_builder.dashboard.app.running_in_docker", lambda: in_docker)
+
+    async def steps(s: Session) -> None:
+        text = " ".join(str(label.content) for label in s.app.screen.query(Static))
+        # In Docker the path is /work, which the user does not know.
+        assert (str(s.project) in text) != in_docker
+        assert "my-nodes" in text
+
+    dashboard_test(tmp_path, monkeypatch, steps, node=False, prepare=_make_empty)
 
 
 def test_credentials_dialog_for_a_project_with_nodes(tmp_path, monkeypatch) -> None:
