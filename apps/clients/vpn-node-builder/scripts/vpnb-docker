@@ -119,10 +119,12 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exec "${docker_run[@]}" "${IMAGE}" "$@"
 fi
 
-# A container cannot open a file on the Mac. Thus, vpnb writes the path of a
-# downloaded VPN profile to a shared directory, and this script opens the profile.
+# A container cannot open a file on the Mac or use its clipboard. Thus, vpnb writes the
+# path of a downloaded VPN profile, or a text to copy, to a shared directory that only
+# this user can read. This script opens the profile or copies the text.
 open_dir=$(mktemp -d "${TMPDIR:-/tmp}/vpnb-open.XXXXXX")
 request="${open_dir}/request"
+clipboard="${open_dir}/clipboard"
 
 open_requested_profile() {
   local profile
@@ -140,14 +142,23 @@ open_requested_profile() {
   fi
 }
 
-# The dashboard stays open after a download. Do not wait until it ends.
-(while sleep 1; do open_requested_profile; done) </dev/null >/dev/null 2>&1 &
+# vpnb waits until the file disappears. Keep the file if the copy did not succeed.
+copy_requested_text() {
+  [[ -f "${clipboard}" && ! -L "${clipboard}" ]] || return 0
+  if LC_CTYPE=UTF-8 pbcopy <"${clipboard}"; then
+    rm -f "${clipboard}"
+  fi
+}
+
+# The dashboard stays open after a request. Do not wait until it ends.
+(while sleep 0.5; do open_requested_profile; copy_requested_text; done) </dev/null >/dev/null 2>&1 &
 watcher=$!
 trap 'kill "${watcher}" 2>/dev/null || true; rm -rf "${open_dir}"' EXIT
 
 code=0
 "${docker_run[@]}" \
   -e VPNB_OPEN_REQUEST=/run/vpnb-open/request \
+  -e VPNB_CLIPBOARD_REQUEST=/run/vpnb-open/clipboard \
   -v "${open_dir}:/run/vpnb-open" \
   "${IMAGE}" "$@" || code=$?
 open_requested_profile

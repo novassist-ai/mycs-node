@@ -20,6 +20,7 @@ from typer.main import get_command
 
 from tests.fake_tools import make_project
 from vpn_node_builder.cli import app as cli
+from vpn_node_builder.core import clipboard
 from vpn_node_builder.core.credentials import REQUIRED_CREDENTIALS
 from vpn_node_builder.dashboard.actions import (
     ACTIONS,
@@ -76,6 +77,8 @@ def dashboard_test(
     node: bool = True,
     prepare: Callable[[Path], None] = lambda project: None,
 ) -> None:
+    # Do not change the clipboard of the computer that runs the tests.
+    monkeypatch.setattr(clipboard, "_has_pbcopy", lambda: False)
     project, environ = make_project(tmp_path, COOKBOOK, node=node)
     prepare(project)
     for name, value in environ.items():
@@ -134,6 +137,14 @@ def test_start_shows_nodes_and_their_status(tmp_path, monkeypatch) -> None:
         monkeypatch.setattr(s.app, "copy_to_clipboard", copied.append)
         await s.pilot.click("#copy")
         assert copied == ["s3cret-admin"]
+        # With the macOS launcher, the copy does not need the terminal.
+        monkeypatch.setenv(clipboard.CLIPBOARD_REQUEST_ENV, "request")
+        sent: list[str] = []
+        monkeypatch.setattr(clipboard, "copy", lambda text: not sent.append(text))
+        # A button ignores a click immediately after a click.
+        await s.until(lambda: not s.app.screen.query_one("#copy").has_class("-active"))
+        await s.pilot.click("#copy")
+        await s.until(lambda: sent == ["s3cret-admin"])
         assert s.calls() == []
 
     dashboard_test(tmp_path, monkeypatch, steps)

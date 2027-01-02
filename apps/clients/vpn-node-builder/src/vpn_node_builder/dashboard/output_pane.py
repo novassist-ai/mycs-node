@@ -8,6 +8,7 @@ from typing import Any, Self
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from textual.app import App
 from textual.events import MouseDown, MouseMove, MouseUp
 from textual.geometry import Offset
 from textual.reactive import reactive
@@ -15,6 +16,8 @@ from textual.selection import Selection
 from textual.strip import Strip
 from textual.widget import Widget
 from textual.widgets import RichLog
+
+from vpn_node_builder.core import clipboard
 
 MAX_LINES = 20_000
 DRAG_SCROLL_SECONDS = 0.05
@@ -172,7 +175,7 @@ class OutputPane(RichLog):
         self.release_mouse()
         text = self.screen.get_selected_text()
         if text:
-            copy_text(self, text)
+            copy_text(self.app, text)
 
     def _scroll_while_dragging(self) -> None:
         """Scroll while the user holds the pointer above or below the pane."""
@@ -228,11 +231,29 @@ class OutputPane(RichLog):
         self.parent.border_subtitle = f"auto-scroll {'on' if self.auto_scroll else 'paused'}"
 
 
-def copy_text(widget: Widget, text: str) -> None:
-    """Copy ``text``. The terminal does not tell if it permits this."""
-    widget.app.copy_to_clipboard(text)
-    widget.notify(
-        "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
-        "you select it.",
-        title="Copied",
-    )
+def copy_text(app: App, text: str) -> None:
+    """Copy ``text``, and tell the user if it is in the clipboard."""
+    # This needs a terminal that permits it, and the terminal does not tell if it does.
+    app.copy_to_clipboard(text)
+    if not clipboard.can_copy():
+        _show_copy_result(app, copied=False)
+        return
+
+    def copy() -> None:
+        copied = clipboard.copy(text)
+        if app.is_running:
+            app.call_from_thread(_show_copy_result, app, copied=copied)
+
+    app.run_worker(copy, thread=True, group="clipboard", exclusive=True)
+
+
+def _show_copy_result(app: App, *, copied: bool) -> None:
+    if copied:
+        app.notify("You can paste the text now.", title="Copied")
+    else:
+        app.notify(
+            "If you cannot paste the text, hold Fn (Terminal) or Option (iTerm2) while "
+            "you select it, and push Cmd-C.",
+            title="The terminal must permit the copy",
+            severity="warning",
+        )

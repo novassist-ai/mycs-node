@@ -165,7 +165,7 @@ class MessageDialog(Dialog[bool]):
 
     @on(Button.Pressed, "#copy")
     def _copy(self) -> None:
-        copy_text(self, self._secret)
+        copy_text(self.app, self._secret)
 
 
 class ChoiceDialog(Dialog[str]):

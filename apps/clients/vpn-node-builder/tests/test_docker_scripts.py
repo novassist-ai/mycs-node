@@ -48,6 +48,11 @@ for arg in "$@"; do
 done
 if [[ -n "${dir:-}" ]]; then
   echo "$dir" > "$FAKE_HOME/dir"
+  if [[ -n "$FAKE_TEXT" ]]; then
+    printf '%s' "$FAKE_TEXT" > "$dir/clipboard"
+    for _ in {1..50}; do [[ -f "$dir/clipboard" ]] || exit 3; sleep 0.1; done
+    exit 9
+  fi
   printf '%s' "$FAKE_REQUEST" > "$dir/request"
   if [[ -n "$FAKE_DASHBOARD" ]]; then
     for _ in {1..50}; do [[ -f "$FAKE_HOME/opened" ]] && break; sleep 0.1; done
@@ -58,7 +63,9 @@ exit 3
 """
 
 
-def _launch(tmp_path: Path, system: str, request: str, *, dashboard: bool = False) -> Path:
+def _launch(
+    tmp_path: Path, system: str, request: str, *, dashboard: bool = False, text: str = ""
+) -> Path:
     """Run the launcher on a computer with fake commands. Return its home directory."""
     home, bin_dir, project = (tmp_path / name for name in ("home", "bin", "my project"))
     for path in (home, bin_dir, project / "configs" / "n"):
@@ -70,6 +77,7 @@ def _launch(tmp_path: Path, system: str, request: str, *, dashboard: bool = Fals
         "docker": FAKE_DOCKER,
         "uname": f"#!/bin/sh\necho {system}\n",
         "open": '#!/bin/sh\necho "$@" >> "$FAKE_HOME/opened"\n',
+        "pbcopy": '#!/bin/sh\ncat > "$FAKE_HOME/copied"\n',
     }
     for name, code in fakes.items():
         (bin_dir / name).write_text(code)
@@ -82,6 +90,7 @@ def _launch(tmp_path: Path, system: str, request: str, *, dashboard: bool = Fals
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "FAKE_HOME": str(home),
             "FAKE_REQUEST": request,
+            "FAKE_TEXT": text,
             "FAKE_DASHBOARD": "1" if dashboard else "",
         },
         capture_output=True,
@@ -112,6 +121,14 @@ def test_launcher_opens_the_vpn_profile_on_macos(tmp_path: Path, dashboard: bool
 )
 def test_launcher_opens_no_other_file(tmp_path: Path, request_path: str) -> None:
     assert not (_launch(tmp_path, "Darwin", request_path) / "opened").exists()
+
+
+def test_launcher_copies_a_text_on_macos(tmp_path: Path) -> None:
+    password = "p@ss 'w\"ord$é"
+    home = _launch(tmp_path, "Darwin", "", text=password)
+    assert (home / "copied").read_text(encoding="utf-8") == password
+    assert not Path((home / "dir").read_text().strip()).exists()
+    assert "VPNB_CLIPBOARD_REQUEST=/run/vpnb-open/clipboard" in (home / "args").read_text()
 
 
 def test_launcher_on_linux_opens_nothing(tmp_path: Path) -> None:
